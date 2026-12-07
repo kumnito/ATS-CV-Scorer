@@ -1,7 +1,9 @@
 """Lot 2 — mesure du scoring CV/offre, sans modifier le code de production.
 
-overall_score = 35 % sémantique + 40 % mots-clés + 25 % structure
-(src/services/semantic_scorer.py::_build_result).
+overall_score au lot 2 = 35 % sémantique + 40 % mots-clés + 25 % structure ;
+depuis le lot 3 = sémantique + mots-clés seuls (rapport 35/40, échelle 0-100).
+La formule et le seuil de filtrage sont lus dans le code mesuré
+(production_refs), pour que les runs restent comparables entre versions.
 
 Hypothèses mesurées :
   H1  _truncate_to_tokens coupe CV et offre à max_seq_length : seul le début
@@ -86,7 +88,18 @@ EXPERIMENT_NAME = "lot2_scoring_measure"
 
 # Production thresholds (read-only references, see report).
 SECTOR_THRESHOLD = 0.30  # sector_detector._CONFIDENCE_THRESHOLD
-MIN_SCORE_THRESHOLD = 25.0  # job_matcher._MIN_SCORE_THRESHOLD
+
+
+def production_refs() -> dict:
+    """overall_score formula and job-search threshold of the code under test."""
+    import src.services.semantic_scorer as scorer_module
+    from src.services.job_matcher import _MIN_SCORE_THRESHOLD
+
+    lot3 = hasattr(scorer_module, "_W_SEMANTIC")
+    return {
+        "overall_formula": "semantic35+keyword40 (0-100)" if lot3 else "semantic35+keyword40+structure25",
+        "min_score_threshold": float(_MIN_SCORE_THRESHOLD),
+    }
 
 # Ground truth for the corpus, shared with tests/benchmark_sectoriel.py
 # (tests/fixtures/corpus_labels.json, manual labelling). The production
@@ -408,7 +421,8 @@ def main() -> None:  # noqa: C901 — linear measurement script
         if args.kw_explore:
             fr_set.run_kw_explore(args.private_dir, args.out_dir)
         if args.fr_set:
-            fr_set.run_fr_set(args.fr_set, args.private_dir, args.out_dir, MIN_SCORE_THRESHOLD)
+            fr_set.run_fr_set(args.fr_set, args.private_dir, args.out_dir,
+                              production_refs()["min_score_threshold"])
         if args.cost:
             fr_set.run_cost(args.private_dir, args.out_dir, args.cost, args.repeats,
                             args.n_offers, [int(t) for t in args.threads.split(",")])
@@ -580,6 +594,8 @@ def main() -> None:  # noqa: C901 — linear measurement script
             for c in ("A", "C")},
         "ram": ram,
     }
+    refs = production_refs()
+    summary["production_refs"] = refs
     for cfg in configs:
         sems = [r["semantic"] for r in score_rows if r["config"] == cfg.name]
         ovs = [r["overall"] for r in score_rows if r["config"] == cfg.name]
@@ -588,7 +604,9 @@ def main() -> None:  # noqa: C901 — linear measurement script
             "semantic_mean": round(statistics.mean(sems), 1),
             "semantic_sd": round(statistics.pstdev(sems), 1),
             "semantic_max": max(sems), "overall_mean": round(statistics.mean(ovs), 1),
-            "overall_max": max(ovs), "share_overall_ge_25": sum(o >= 25 for o in ovs) / len(ovs),
+            "overall_max": max(ovs),
+            "share_overall_ge_threshold": sum(o >= refs["min_score_threshold"] for o in ovs)
+            / len(ovs),
             "v0_semantic_z": round((v["V0"]["semantic"] - statistics.mean(sems))
                                    / (statistics.pstdev(sems) or 1), 2),
             "margin_v0_v3_semantic": round(v["V0"]["semantic"] - v["V3"]["semantic"], 1),
@@ -621,6 +639,7 @@ def log_mlflow(args, configs, rows, summary) -> None:
                 "cv_prefix": repr(cfg.cv_prefix), "jd_prefix": repr(cfg.jd_prefix),
                 "torch_threads": summary["torch_threads"], "repeats": args.repeats,
                 "device": summary["devices"][cfg.name],
+                **summary["production_refs"],
             })
             metrics = {"ram_mb": ram_by_model[cfg.model_id]}
             for r in (r for r in rows if r["config"] == cfg.name):

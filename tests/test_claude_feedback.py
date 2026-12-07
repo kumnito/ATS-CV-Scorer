@@ -339,3 +339,30 @@ class TestClaudeFeedbackBudget:
                 )
 
         assert _isolated_budget_guard.get_remaining() == _isolated_budget_guard.limit
+
+
+class TestScoreBreakdownInPrompt:
+    """Lot 3 : le détail du score (sémantique, mots-clés) est réintroduit, sans structure."""
+
+    def _user_msg(self, with_sector: bool) -> str:
+        return TestClaudeFeedbackPromptRules()._sent_kwargs(
+            _make_sector_result() if with_sector else None
+        )["messages"][0]["content"]
+
+    @pytest.mark.parametrize("with_sector", [True, False])
+    def test_prompt_details_semantic_and_keyword_scores(self, with_sector):
+        user_msg = self._user_msg(with_sector)
+        assert "Score de compatibilité CV / offre : 72/100" in user_msg
+        assert "Proximité sémantique entre le CV et l'offre : 70/100" in user_msg
+        assert "Mots-clés de l'offre présents dans le CV : 65/100" in user_msg
+        assert "Mots-clés de l'offre absents du CV : kubernetes" in user_msg
+
+    @pytest.mark.parametrize("with_sector", [True, False])
+    def test_prompt_excludes_structure_and_gives_scale_marks(self, with_sector):
+        user_msg = self._user_msg(with_sector)
+        assert "80/100" not in user_msg  # structure_completeness is not sent
+        assert "CV structure" not in user_msg
+        assert "la structure du CV n'en fait pas partie" in user_msg
+        assert f"à partir de {claude_feedback.MATCH_SCORE_MIN:g}" in user_msg
+        assert f"à partir de {claude_feedback.MATCH_SCORE_GOOD:g}" in user_msg
+        assert "TODO" not in user_msg

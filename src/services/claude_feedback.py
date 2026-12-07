@@ -8,6 +8,7 @@ import anthropic
 from src.core.budget_guard import budget_guard
 from src.core.config import settings
 from src.core.schemas import CriterionResult, NormalizedCV, ScoringResult
+from src.services.semantic_scorer import MATCH_SCORE_GOOD, MATCH_SCORE_MIN
 
 if TYPE_CHECKING:
     from src.services.sector_detector import SectorDetectionResult
@@ -38,6 +39,30 @@ Réponds toujours en français, quelle que soit la langue du CV ou de l'offre.
 Sois direct et spécifique. Formate ta réponse en markdown.
 
 RÈGLE ABSOLUE : {_NO_FABRICATION_RULE}"""
+
+
+def _build_score_block(scoring_result: ScoringResult) -> str:
+    """Score CV/offre détaillé + repères de lecture de son échelle.
+
+    overall_score = proximité sémantique + mots-clés (la structure du CV n'en
+    fait plus partie depuis le lot 3). Sans repères, Claude jugerait « faible »
+    un 37/100 qui est une bonne correspondance sur cette échelle.
+    """
+    b = scoring_result.breakdown
+    missing = ", ".join(scoring_result.missing_keywords[:15]) or "aucun"
+    return f"""## Score de compatibilité CV / offre : {scoring_result.overall_score:.0f}/100
+- Proximité sémantique entre le CV et l'offre : {b.semantic_similarity:.0f}/100
+- Mots-clés de l'offre présents dans le CV : {b.keyword_match:.0f}/100
+- Mots-clés de l'offre absents du CV : {missing}
+
+Repères de lecture : ce score combine uniquement la proximité sémantique et les \
+mots-clés ; la structure du CV n'en fait pas partie. Sur cette échelle, une offre \
+est jugée pertinente à partir de {MATCH_SCORE_MIN:g} et en bonne correspondance à \
+partir de {MATCH_SCORE_GOOD:g} : un score inférieur à 50 n'est pas faible en soi. \
+Les mots-clés sont les mots les plus fréquents de l'offre : certains sont \
+génériques ou propres à l'entreprise. Ne recommande d'utiliser un mot-clé absent \
+que si le CV démontre déjà la capacité correspondante (règle absolue).
+"""
 
 
 def _build_sector_block(
@@ -105,12 +130,7 @@ class ClaudeFeedback:
 
         if sector_result is not None:
             sector_block = _build_sector_block(sector_result, criteria_results or [])
-            # TODO(lot 3) : réintroduire le détail du score (sémantique / mots-clés /
-            # structure) une fois _extract_jd_keywords corrigé — keyword_match est
-            # aujourd'hui faussé sur les offres FR (mots vides, accents perdus) et
-            # Claude le commenterait.
-            user_content = f"""## Score de compatibilité CV / offre : {scoring_result.overall_score:.0f}/100
-
+            user_content = f"""{_build_score_block(scoring_result)}
 {sector_block}
 ## Offre d'emploi
 {job_description[:2000]}
@@ -140,17 +160,7 @@ Ton : professionnel, bienveillant, direct. Maximum 250 mots. En français."""
 **Sections found:** {", ".join(parsed_cv.sections.keys())}
 **Years of experience:** {parsed_cv.experience_years or "undetermined"}
 
-## Current ATS Scores
-| Metric | Score |
-|--------|-------|
-| Overall | {scoring_result.overall_score}/100 |
-| Keyword match | {scoring_result.breakdown.keyword_match}/100 |
-| Semantic similarity | {scoring_result.breakdown.semantic_similarity}/100 |
-| CV structure | {scoring_result.breakdown.structure_completeness}/100 |
-
-## Missing Keywords
-{", ".join(scoring_result.missing_keywords[:15]) or "none"}
-
+{_build_score_block(scoring_result)}
 ## CV Text (excerpt)
 {parsed_cv.raw_text[:_CV_EXCERPT_MAX_CHARS]}
 

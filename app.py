@@ -24,7 +24,7 @@ from src.services.job_providers.jooble import JoobleProvider
 from src.services.job_providers.orchestrator import JobSearchOrchestrator
 from src.services.nlp_pipeline import NLPPipeline
 from src.services.sector_detector import SectorDetectionResult, SectorDetector
-from src.services.semantic_scorer import SemanticScorer
+from src.services.semantic_scorer import MATCH_SCORE_GOOD, MATCH_SCORE_MIN, SemanticScorer
 from src.core.sector_registry import ALL_PROFILES, PROFILE_BY_SECTOR, SECTOR_DISPLAY_NAMES
 from src.ui.pipeline_diagram import BRIDGE_JS, get_pipeline_html, get_stage_signal
 
@@ -586,6 +586,21 @@ def _score_color_hex(score: float) -> str:
     return "#ef4444"
 
 
+def _match_score_color_hex(score: float) -> str:
+    """Couleur du score CV/offre (cartes d'offres), sur l'échelle mesurée au lot 3.
+
+    overall_score (sémantique + mots-clés) d'une offre adaptée vaut typiquement
+    28-44 : les seuils 70/50 du score qualité du CV la coloreraient toujours en
+    rouge. Vert ≥ MATCH_SCORE_GOOD, orange ≥ MATCH_SCORE_MIN (seuil de filtrage),
+    rouge en dessous (offres affichées seulement quand aucune n'atteint le seuil).
+    """
+    if score >= MATCH_SCORE_GOOD:
+        return "#22c55e"
+    if score >= MATCH_SCORE_MIN:
+        return "#f59e0b"
+    return "#ef4444"
+
+
 def _progress_bar_html(label: str, value: int, color: str = "#6366f1", max_val: int = 100) -> str:
     pct = max(0, min(100, round(value / max_val * 100)))
     return (
@@ -918,9 +933,12 @@ def on_cv_upload(cv_file, vision_calls):
     )
 
     # ── Traitement 1 : extraction PDF ────────────────────────────────
-    _t0 = time.perf_counter()
+    # latency_ms (MLflow) = temps de traitement seul : ni les time.sleep de
+    # garantie d'animation, ni le temps passé hors du générateur aux yield.
+    _t_step = time.perf_counter()
     allow_vision = vision_calls < MAX_VISION_CALLS_PER_SESSION
     normalized_cv = _cv_transformer.transform(cv_file.name, allow_vision=allow_vision)
+    _processing_s = time.perf_counter() - _t_step
     if normalized_cv.extraction_method == "vision_llm":
         vision_calls += 1
 
@@ -955,7 +973,9 @@ def on_cv_upload(cv_file, vision_calls):
     # ── Traitement 2 : NLP (+ garantie 2s pour l'animation cv-12) ───
     _t_step = time.perf_counter()
     parsed_cv = _nlp_pipeline.parse_normalized(normalized_cv)
-    time.sleep(max(0.0, 2.0 - (time.perf_counter() - _t_step)))
+    _step_s = time.perf_counter() - _t_step
+    _processing_s += _step_s
+    time.sleep(max(0.0, 2.0 - _step_s))
 
     # ── yield 3 : signal "sector" → JS transition fork-in ───────────
     yield (
@@ -974,7 +994,9 @@ def on_cv_upload(cv_file, vision_calls):
     _t_step = time.perf_counter()
     sector_result = _sector_detector.detect(parsed_cv)
     quality_report = _cv_quality_scorer.score(parsed_cv, sector_result=sector_result)
-    time.sleep(max(0.0, 2.0 - (time.perf_counter() - _t_step)))
+    _step_s = time.perf_counter() - _t_step
+    _processing_s += _step_s
+    time.sleep(max(0.0, 2.0 - _step_s))
 
     # ── yield 4 : signal "quality" → JS transition fork-out ─────────
     yield (
@@ -991,7 +1013,7 @@ def on_cv_upload(cv_file, vision_calls):
 
     # ── Traitements finaux (+ garantie 2s pour l'animation fork-out) ─
     _t_step = time.perf_counter()
-    _latency_ms = (time.perf_counter() - _t0) * 1000
+    _latency_ms = _processing_s * 1000
     try:
         _experiment_tracker.log_cv_analysis(
             sector_result=sector_result,
@@ -1110,7 +1132,7 @@ def _source_pill_html(job) -> str:
 def _format_job_card(rank: int, match) -> str:
     job, result = match.job, match.scoring_result
     score = result.overall_score
-    color = _score_color_hex(score)
+    color = _match_score_color_hex(score)
 
     meta = [
         part

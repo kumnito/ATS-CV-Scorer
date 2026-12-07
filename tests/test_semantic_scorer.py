@@ -181,3 +181,24 @@ def test_score_passes_company_name_like_score_many(scorer):
     batch = scorer.score_many(cv, [jd], company_names=["Staffmatch"])[0]
     assert "staffmatch" not in single.missing_keywords
     assert single.overall_score == pytest.approx(batch.overall_score)
+
+
+# ---------------------------------------------------------------------------
+# overall_score = semantic + keywords (lot 3), structure informative only
+# ---------------------------------------------------------------------------
+
+
+def test_overall_score_ignores_cv_structure():
+    jd = "Infirmier en soins palliatifs, pansements et perfusions."
+    full = _parsed_cv("Infirmier soins palliatifs pansements")
+    bare = full.model_copy(update={"sections": {}, "skills_flat": []})
+    r_full = _build_result(full, jd, semantic=0.6)
+    r_bare = _build_result(bare, jd, semantic=0.6)
+    assert r_full.breakdown.structure_completeness > r_bare.breakdown.structure_completeness
+    assert r_full.overall_score == r_bare.overall_score
+
+
+def test_overall_score_keeps_the_35_40_ratio_on_a_0_100_scale():
+    result = _build_result(_parsed_cv("Infirmier"), "Infirmier infirmier comptable.", semantic=0.6)
+    sem, kw = 0.6, result.breakdown.keyword_match / 100
+    assert result.overall_score == pytest.approx((sem * 35 + kw * 40) / 75 * 100, abs=0.06)

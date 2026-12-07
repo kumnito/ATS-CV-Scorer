@@ -1,4 +1,6 @@
+import logging
 import re
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -7,7 +9,9 @@ import numpy as np
 
 from src.core.lexicons import JOB_TITLE_RE, JOB_TITLE_SYNONYMS
 from src.core.schemas import NormalizedCV, RankedJobMatch
-from src.services.semantic_scorer import SemanticScorer
+from src.services.semantic_scorer import MATCH_SCORE_MIN, SemanticScorer
+
+logger = logging.getLogger(__name__)
 
 # Seniority qualifiers narrow Adzuna's `what` search too aggressively
 # (e.g. "ML Engineer Junior" returns 0 results where "ML Engineer" returns many).
@@ -43,8 +47,9 @@ FRANCE_REGIONS: list[str] = [
 # nationwide.
 _CV_LOCATION_RADIUS_KM = 30
 
-# Offers scoring below this threshold are considered low-quality matches.
-_MIN_SCORE_THRESHOLD = 25.0
+# Offers scoring below this threshold are considered low-quality matches
+# (calibration: see semantic_scorer.MATCH_SCORE_MIN).
+_MIN_SCORE_THRESHOLD = MATCH_SCORE_MIN
 
 # If fewer than this many offers pass the threshold, signal the UI to show
 # a "few results" warning inviting the user to broaden their search.
@@ -178,11 +183,20 @@ def find_matching_jobs(
     # Score all unique listings in a single batch encoding pass
     if cv_embedding is None:
         cv_embedding = scorer.encode_cv(parsed_cv.raw_text)
+    t0 = time.perf_counter()
     scoring_results = scorer.score_many(
         parsed_cv,
         [listing.description for listing in all_listings],
         cv_embedding=cv_embedding,
         company_names=[listing.company for listing in all_listings],
+    )
+    # Offers are encoded by 254-token chunks since lot 3: track the real cost
+    # on the Space (cpu-basic) from its logs.
+    logger.info(
+        "job_matcher | score_many: %d offers (%d chars) in %.0f ms",
+        len(all_listings),
+        sum(len(listing.description) for listing in all_listings),
+        (time.perf_counter() - t0) * 1000,
     )
     scored = [
         RankedJobMatch(job=listing, scoring_result=result)

@@ -347,3 +347,18 @@ def test_find_matching_jobs_computes_duplicates_removed():
     result = find_matching_jobs(cv, job_search, _FakeScorer())
 
     assert result.duplicates_removed >= 1
+
+
+def test_find_matching_jobs_logs_score_many_duration(caplog):
+    job_search = _FakeJobSearch({"Croix": [_job(), _job(title="Data Scientist")]})
+    with caplog.at_level("INFO", logger="src.services.job_matcher"):
+        find_matching_jobs(_parsed_cv(), job_search, _FakeScorer())
+    assert any("score_many: 2 offers" in r.getMessage() for r in caplog.records)
+
+
+def test_min_score_threshold_follows_the_calibrated_scale():
+    from src.services import job_matcher
+    from src.services.semantic_scorer import MATCH_SCORE_GOOD, MATCH_SCORE_MIN
+
+    assert job_matcher._MIN_SCORE_THRESHOLD == MATCH_SCORE_MIN == 28.5
+    assert MATCH_SCORE_MIN < MATCH_SCORE_GOOD

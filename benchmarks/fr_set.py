@@ -36,9 +36,12 @@ ROOT = Path(__file__).resolve().parent.parent
 LABELS_JSON = ROOT / "tests" / "fixtures" / "corpus_labels.json"
 CORPUS_DIR = ROOT / "tests" / "fixtures" / "sample_cvs"
 
-# overall_score weights (semantic_scorer._build_result) and the variant without
-# the structure component, rescaled to 0-100.
+# Both overall formulas are recomputed from the breakdown, whatever the version
+# measured: overall_struct = former formula (35/40/25), overall_ns = semantic +
+# keywords only (35/40 ratio, 0-100), the production formula since lot 3.
+# "overall" is always the production score of the code under test.
 W_SEM, W_KW, W_STRUCT = 35, 40, 25
+SCORE_KEYS = ("overall", "overall_ns", "overall_struct", "semantic", "keyword", "structure")
 TARGET_RECALL = 0.90
 
 
@@ -134,6 +137,7 @@ def score_rows(scorer, ds: Dataset, offers: list[dict], split: str) -> list[dict
                 "structure": st,
                 "overall": res.overall_score,
                 "overall_ns": round((sem * W_SEM + kw * W_KW) / (W_SEM + W_KW), 1),
+                "overall_struct": round((sem * W_SEM + kw * W_KW + st * W_STRUCT) / 100, 1),
             })
     return rows
 
@@ -198,7 +202,7 @@ def top1(rows: list[dict], key: str) -> float:
 
 def summarize(calib_rows: list[dict], pool_rows: list[dict], current_threshold: float) -> dict:
     out: dict = {}
-    for key in ("overall", "overall_ns", "semantic", "keyword", "structure"):
+    for key in SCORE_KEYS:
         cp, cn = _split(calib_rows, key)
         pp, pn = _split(pool_rows, key)
         entry = {
@@ -212,7 +216,7 @@ def summarize(calib_rows: list[dict], pool_rows: list[dict], current_threshold: 
             "dist_pool_adapted": quantiles(pp),
             "dist_pool_other": quantiles(pn),
         }
-        if key in ("overall", "overall_ns"):
+        if key.startswith("overall"):
             cal = calibrate(calib_rows, key)
             entry["calibration"] = cal
             for name, t in (("current", current_threshold), ("t_recall", cal["t_recall"]),
@@ -243,13 +247,13 @@ def print_summary(label: str, s: dict) -> None:
           f"({n['pool_adapted']} adaptées) ===")
     print(f"{'score':<11} {'AUC cal':>8} {'AUC pool':>9} {'écart cal':>10} {'écart pool':>11} "
           f"{'top1':>6}   adaptées p10/p50/p90  ·  autres p10/p50/p90 (réservoir)")
-    for key in ("overall", "overall_ns", "semantic", "keyword", "structure"):
+    for key in SCORE_KEYS:
         e = s[key]
         a, o = e["dist_pool_adapted"], e["dist_pool_other"]
         print(f"{key:<11} {e['auc_calib']:>8} {e['auc_pool']:>9} {e['gap_calib']:>10} "
               f"{e['gap_pool']:>11} {e['top1_calib']:>6}   "
               f"{a['p10']:.0f}/{a['p50']:.0f}/{a['p90']:.0f}  ·  {o['p10']:.0f}/{o['p50']:.0f}/{o['p90']:.0f}")
-    for key in ("overall", "overall_ns"):
+    for key in ("overall", "overall_ns", "overall_struct"):
         e = s[key]
         print(f"\n{key} — seuils (calibration → validation réservoir)")
         for name in ("current", "t_recall", "t_youden"):
@@ -290,10 +294,11 @@ def compare(out_dir: Path, labels: list[str]) -> None:
                ("gap_calib", "écart moyen calibration"), ("gap_pool", "écart moyen réservoir"),
                ("top1_calib", "top-1 (10 offres)")]
     print(f"{'':<34}" + "".join(f"{lab:>14}" for lab in labels))
-    for key in ("overall", "overall_ns", "semantic", "keyword"):
+    for key in ("overall", "overall_ns", "overall_struct", "semantic", "keyword"):
         print(f"── {key}")
         for m, name in metrics:
-            print(f"  {name:<32}" + "".join(f"{sums[lab][key][m]:>14}" for lab in labels))
+            cells = [sums[lab].get(key, {}).get(m, "—") for lab in labels]
+            print(f"  {name:<32}" + "".join(f"{c:>14}" for c in cells))
 
 
 # --- H3 exploration: keyword extractors compared on the keyword score alone ---

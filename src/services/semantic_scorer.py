@@ -60,6 +60,27 @@ def _fold(text: str) -> str:
 
 _STOP_WORDS = {_fold(w) for w in FR_STOP_WORDS | EN_STOP_WORDS} | _JOB_AD_STOP_WORDS
 
+# overall_score (lot 3) = semantic + keywords only, with the former 35/40
+# ratio (≈ 46.7 % / 53.3 %). The CV structure used to weigh 25 %: it is the
+# same for every offer of a CV, so it only shifted a CV's scores up or down and
+# blurred any global threshold (lot-3 French set, AUC on the out-of-sample
+# pool: 0.878 with structure, 0.916 without). It is still computed for
+# `breakdown.structure_completeness` and shown in the CV quality report.
+_W_SEMANTIC = 35
+_W_KEYWORD = 40
+
+# Reading marks of overall_score, calibrated on the lot-3 French set (12
+# adapted calibration pairs, validated on 124 France Travail offers with ROME
+# ground truth; re-measure with benchmarks/measure_scoring.py --fr-set).
+# An adapted offer typically scores 28-44 (p10-p90), another one 13-31.
+# MATCH_SCORE_MIN: highest score keeping ≥ 90 % of the adapted calibration
+#   offers → out-of-sample: keeps 87 % of the adapted offers, rejects 83 % of
+#   the others. Used as the job-search filter.
+# MATCH_SCORE_GOOD: lowest score above which at least half of the calibration
+#   offers are adapted (precision 0.53; 0.49 out-of-sample).
+MATCH_SCORE_MIN = 28.5
+MATCH_SCORE_GOOD = 33.5
+
 _IMPORTANT_SECTIONS = {"experience", "education", "skills"}
 _NICE_SECTIONS = {"summary", "projects", "certifications"}
 
@@ -179,7 +200,12 @@ def _build_result(
     keyword = sum(found) / len(jd_keywords) if jd_keywords else 0.5
     structure = _structure_score(parsed_cv)
 
-    overall = round(semantic * 35 + keyword * 40 + structure * 25, 1)
+    overall = round(
+        (semantic * _W_SEMANTIC + keyword * _W_KEYWORD)
+        / (_W_SEMANTIC + _W_KEYWORD)
+        * 100,
+        1,
+    )
 
     return ScoringResult(
         overall_score=overall,

@@ -123,3 +123,30 @@ def test_find_jobs_uses_orchestrator_not_legacy_service():
     assert call_count["n"] >= 1
     payload = response.json()
     assert len(payload) >= 1
+
+
+def test_score_returns_503_when_claude_feedback_fails():
+    """Une erreur du service Claude (rate limit, réseau, API) renvoyait un 500 brut."""
+    from src.services.claude_feedback import ClaudeServiceError
+
+    client = TestClient(app)
+    mock_quality = MagicMock()
+    mock_quality.criteria_results = []
+    failing = MagicMock()
+    failing.generate_feedback.side_effect = ClaudeServiceError("Le service IA est surchargé.")
+
+    with (
+        patch("src.api.server._sector_detector.detect", return_value=_fake_sector_result()),
+        patch("src.api.server._cv_quality_scorer.score", return_value=mock_quality),
+        patch("src.api.server.settings.anthropic_api_key", "sk-test"),
+        patch("src.api.server.ClaudeFeedback", return_value=failing),
+    ):
+        with open(FIXTURE_PDF, "rb") as fh:
+            response = client.post(
+                "/score",
+                files={"cv_file": ("cv.pdf", fh, "application/pdf")},
+                data={"job_description": "Machine learning engineer role", "include_feedback": "true"},
+            )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Le service IA est surchargé."

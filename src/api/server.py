@@ -10,7 +10,11 @@ from src.core.budget_guard import budget_guard
 from src.core.config import settings
 from src.core.lexicons import init_lexicons
 from src.core.schemas import ATSResponse, RankedJobMatch
-from src.services.claude_feedback import ClaudeBudgetExceeded, ClaudeFeedback
+from src.services.claude_feedback import (
+    ClaudeBudgetExceeded,
+    ClaudeFeedback,
+    ClaudeServiceError,
+)
 from src.services.cv_quality_scorer import CVQualityScorer
 from src.services.cv_transformer import CVTransformer
 from src.services.job_matcher import find_matching_jobs
@@ -108,6 +112,10 @@ async def score_cv(
                 )
             except ClaudeBudgetExceeded as exc:
                 raise HTTPException(status_code=429, detail=str(exc)) from exc
+            except ClaudeServiceError as exc:
+                # Rate limit, network or API error on the Claude side: the
+                # message is user-facing. Used to escape as a bare 500.
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
 
         return ATSResponse(
             scoring_result=scoring_result,

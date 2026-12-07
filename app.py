@@ -24,8 +24,9 @@ from src.services.job_providers.jooble import JoobleProvider
 from src.services.job_providers.orchestrator import JobSearchOrchestrator
 from src.services.nlp_pipeline import NLPPipeline
 from src.services.sector_detector import SectorDetectionResult, SectorDetector
-from src.services.semantic_scorer import MATCH_SCORE_GOOD, MATCH_SCORE_MIN, SemanticScorer
+from src.services.semantic_scorer import SemanticScorer
 from src.core.sector_registry import ALL_PROFILES, PROFILE_BY_SECTOR, SECTOR_DISPLAY_NAMES
+from src.ui.match_badge import match_score_html
 from src.ui.pipeline_diagram import BRIDGE_JS, get_pipeline_html, get_stage_signal
 
 
@@ -586,21 +587,6 @@ def _score_color_hex(score: float) -> str:
     return "#ef4444"
 
 
-def _match_score_color_hex(score: float) -> str:
-    """Couleur du score CV/offre (cartes d'offres), sur l'échelle mesurée au lot 3.
-
-    overall_score (sémantique + mots-clés) d'une offre adaptée vaut typiquement
-    28-44 : les seuils 70/50 du score qualité du CV la coloreraient toujours en
-    rouge. Vert ≥ MATCH_SCORE_GOOD, orange ≥ MATCH_SCORE_MIN (seuil de filtrage),
-    rouge en dessous (offres affichées seulement quand aucune n'atteint le seuil).
-    """
-    if score >= MATCH_SCORE_GOOD:
-        return "#22c55e"
-    if score >= MATCH_SCORE_MIN:
-        return "#f59e0b"
-    return "#ef4444"
-
-
 def _progress_bar_html(label: str, value: int, color: str = "#6366f1", max_val: int = 100) -> str:
     pct = max(0, min(100, round(value / max_val * 100)))
     return (
@@ -1132,7 +1118,6 @@ def _source_pill_html(job) -> str:
 def _format_job_card(rank: int, match) -> str:
     job, result = match.job, match.scoring_result
     score = result.overall_score
-    color = _match_score_color_hex(score)
 
     meta = [
         part
@@ -1150,7 +1135,7 @@ def _format_job_card(rank: int, match) -> str:
 
     return (
         '<div class="result-card" style="display:flex;gap:1rem;align-items:flex-start;margin-bottom:0.75rem">'
-        f'<div style="font-size:22px;font-weight:500;color:{color};min-width:48px">{score:.0f}</div>'
+        f"{match_score_html(score)}"
         '<div style="flex:1">'
         f'<div style="font-weight:600;margin-bottom:4px">#{rank} — {job.title}{_source_pill_html(job)}</div>'
         f'<div style="font-size:13px;color:var(--app-text-secondary);margin-bottom:6px">{" · ".join(meta)}</div>'

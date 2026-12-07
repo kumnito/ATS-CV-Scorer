@@ -221,7 +221,7 @@ Réutilise le CV déjà parsé. Pas de re-traitement PDF.
 - `semantic_similarity` : MiniLM. L'offre est encodée par morceaux de 254 tokens (chevauchement 50 %, moyenne normalisée), pour que la description du poste compte même après une longue présentation de l'entreprise. Le CV est encodé sur sa première fenêtre (titre, accroche, dernier poste) ; la suite du CV compte via les mots-clés.
 - `keyword_match` : part des 40 mots les plus fréquents de l'offre (mots vides FR/EN et mots génériques d'annonce retirés, nom de l'entreprise exclu) présents dans le CV, en mots entiers, sans tenir compte des accents ni de la casse.
 - `structure_completeness` reste calculé et renvoyé dans `breakdown`, mais ne fait plus partie du score : il est identique pour toutes les offres d'un même CV et ne faisait que décaler ses scores. La structure du CV est évaluée dans le rapport de qualité (onglet 1).
-- Repères (calibrés, voir ci-dessous) : une offre est retenue à partir de **28,5** (`MATCH_SCORE_MIN`, seuil de filtrage) et affichée en vert à partir de **33,5** (`MATCH_SCORE_GOOD`). Une offre adaptée obtient typiquement 28 à 44 : un score sous 50 n'est pas faible sur cette échelle.
+- Repères (calibrés, voir ci-dessous) : une offre est retenue à partir de **28,5** (`MATCH_SCORE_MIN`, seuil de filtrage). Une offre adaptée obtient typiquement 28 à 44 : un score sous 50 n'est pas faible sur cette échelle. La carte d'offre affiche donc un badge (« Correspondance forte » à partir de **33,5**, `MATCH_SCORE_GOOD` ; « Correspondance partielle » à partir de 28,5) et le score en petit, sans « /100 », avec une infobulle : il sert à comparer les offres, ce n'est pas un pourcentage de chances (`src/ui/match_badge.py`). Pas d'échelle recalculée : 12 paires adaptées ne justifient pas une transformation du score.
 
 **Méthode d'évaluation** (`benchmarks/measure_scoring.py --fr-set`, données dans `benchmarks/private/`, non versionnées) :
 
@@ -348,7 +348,7 @@ make install        # dépendances runtime
 make install-dev    # + pytest, fpdf2, reportlab (tests + benchmark)
 make run            # UI Gradio → http://localhost:7860
 make dev            # API FastAPI → http://localhost:8000/docs
-make test           # 426 tests, 0 skippé
+make test           # 436 tests, 0 skippé
 make benchmark-sectoriel  # rapport CSV justesse détection × scoring par CV
 make update-lexicons      # régénère lexicons_generated.json (voir ci-dessous)
 ```

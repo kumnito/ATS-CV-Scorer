@@ -150,13 +150,13 @@ class TestClaudeFeedbackSectoriel:
 
 
 class TestClaudeFeedbackPromptRules:
-    def _sent_kwargs(self, sector_result=None) -> dict:
+    def _sent_kwargs(self, sector_result=None, parsed_cv=None) -> dict:
         with patch("src.services.claude_feedback.anthropic.Anthropic") as mock_anthropic:
             mock_client = MagicMock()
             mock_client.messages.create.return_value = _mock_anthropic_response()
             mock_anthropic.return_value = mock_client
             ClaudeFeedback(api_key="sk-test").generate_feedback(
-                _make_parsed_cv(),
+                parsed_cv or _make_parsed_cv(),
                 "Job description",
                 _make_scoring_result(),
                 sector_result=sector_result,
@@ -168,7 +168,27 @@ class TestClaudeFeedbackPromptRules:
         rule = claude_feedback._NO_FABRICATION_RULE
         assert rule in claude_feedback._SYSTEM_PROMPT
         assert "Ne suggère jamais d'ajouter une expérience, un projet, un diplôme" in rule
-        assert "(b) une action hors CV" in rule
+        # Reformulation fidèle : pas de capacité / méthode / mesure / résultat non démontré
+        assert "Une reformulation doit rester fidèle au CV" in rule
+        assert "une capacité, une méthode, une mesure ou un résultat" in rule
+        # Mot-clé non démontré → uniquement action hors CV signalée
+        assert "action hors CV (formation, projet à réaliser)" in rule
+        # Origine : liste de compétences / formation ≠ pratique
+        assert "ne présente jamais le second comme une pratique" in rule
+
+    @pytest.mark.parametrize("with_sector", [True, False])
+    def test_cv_excerpt_no_longer_truncated_at_2000_chars(self, with_sector):
+        # Marqueur au-delà de l'ancienne limite (2000 / 3000), sous la nouvelle (6000)
+        tail_marker = "FORMATION_EN_FIN_DE_CV"
+        beyond_marker = "AU_DELA_DE_LA_LIMITE"
+        raw = "x" * 5000 + tail_marker + "y" * 2000 + beyond_marker
+        cv = _make_parsed_cv().model_copy(update={"raw_text": raw})
+        user_msg = self._sent_kwargs(
+            _make_sector_result() if with_sector else None, parsed_cv=cv
+        )["messages"][0]["content"]
+        assert claude_feedback._CV_EXCERPT_MAX_CHARS >= 6000
+        assert tail_marker in user_msg
+        assert beyond_marker not in user_msg
 
     @pytest.mark.parametrize("with_sector", [True, False])
     def test_no_fabrication_rule_sent_in_both_branches(self, with_sector):

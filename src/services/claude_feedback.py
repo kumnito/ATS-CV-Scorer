@@ -16,11 +16,21 @@ logger = logging.getLogger(__name__)
 
 _NO_FABRICATION_RULE = (
     "Ne suggère jamais d'ajouter une expérience, un projet, un diplôme ou une "
-    "compétence absents du CV. Pour un manque réel, propose uniquement : "
-    "(a) reformuler/mettre en valeur un élément existant, ou "
-    "(b) une action hors CV (formation, projet à réaliser) explicitement "
-    "présentée comme telle."
+    "compétence absents du CV. Une reformulation doit rester fidèle au CV : elle "
+    "peut changer les mots, l'ordre ou la mise en valeur, mais ne doit jamais "
+    "attribuer au candidat une capacité, une méthode, une mesure ou un résultat "
+    "que le CV ne démontre pas. Si un mot-clé de l'offre correspond à une "
+    "capacité que le CV ne démontre pas, présente-le uniquement comme une action "
+    "hors CV (formation, projet à réaliser), explicitement signalée comme telle. "
+    "Distingue ce que le CV présente comme expérience professionnelle ou projet "
+    "réalisé de ce qui figure seulement dans une liste de compétences ou une "
+    "formation, et ne présente jamais le second comme une pratique."
 )
+
+# Assez long pour couvrir un CV de 1-2 pages en entier (formation, projets en
+# fin de CV) : sans cela, Claude ne peut pas vérifier la fidélité de ses
+# reformulations à la règle ci-dessus.
+_CV_EXCERPT_MAX_CHARS = 6000
 
 _SYSTEM_PROMPT = f"""Tu es un expert en recrutement et optimisation de CV pour le marché français.
 Tu fournis des conseils précis, actionnables et bienveillants.
@@ -109,7 +119,7 @@ class ClaudeFeedback:
 {", ".join(parsed_cv.skills_flat[:25]) or "aucune"}
 
 ## Extrait du CV
-{parsed_cv.raw_text[:2000]}
+{parsed_cv.raw_text[:_CV_EXCERPT_MAX_CHARS]}
 
 ---
 Génère un feedback structuré en 3 parties :
@@ -142,7 +152,7 @@ Ton : professionnel, bienveillant, direct. Maximum 250 mots. En français."""
 {", ".join(scoring_result.missing_keywords[:15]) or "none"}
 
 ## CV Text (excerpt)
-{parsed_cv.raw_text[:3000]}
+{parsed_cv.raw_text[:_CV_EXCERPT_MAX_CHARS]}
 
 ---
 Provide:

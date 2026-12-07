@@ -1,0 +1,348 @@
+# Lot 4 — Vérification déterministe du feedback Claude
+
+Plan de fiabilisation du feedback IA (`src/services/claude_feedback.py`), lot 4.
+Document de référence : conception validée, état d'avancement, résultats mesurés et conception de 4c.
+Rédigé le 2026-12-07.
+
+## 0. Problème
+
+Ce qui était déjà en production avant le lot 4 :
+- la règle anti-invention et de fidélité dans `_SYSTEM_PROMPT` ;
+- le CV envoyé jusqu'à 6 000 caractères ;
+- l'extraction des mots-clés de l'offre en « fréquence corrigée » ;
+- `overall_score` sans la structure du CV ;
+- l'intitulé du CV séparé du métier de référence.
+
+Le problème qui restait, observé en production : **c'est encore le LLM qui juge si un terme est démontré par le CV.** Malgré la règle, il propose des reformulations qui ajoutent des capacités non démontrées, puis les certifie lui-même (« reformulation fidèle — zéro invention »). Il présente aussi des compétences vues seulement en formation comme pratiquées en projet.
+
+Principe du lot 4 : le LLM propose, **un vérificateur déterministe dispose**. Une suggestion n'est affichée comme vérifiée que si elle passe des règles calculées sur le texte du CV.
+
+## 1. Constats mesurés (étape 1)
+
+Mesures faites sur les 25 CV du corpus (`tests/fixtures/sample_cvs/`) et les 2 PDF deux colonnes committés, en extraction pdfplumber, sans Vision.
+
+| Point | Constat | Conséquence |
+|---|---|---|
+| `parsed_cv.sections` | Il est reconstruit à partir des champs structurés. Il couvre **21 à 42 % des mots** hors en-tête sur les 10 CV `hf_`, et 57 à 85 % sur les CV synthétiques. `projects` ne contient que les noms de projets, `skills` vient du lexique, et les lignes d'expérience sans puce sont perdues (`_build_entry`). Les formations ne gardent que diplôme, école et année. | Inutilisable comme preuve. |
+| Découpage ligne par ligne (`_split_into_sections`) | Il couvre **72 à 95 % des mots** (88 % en médiane), le reste étant l'en-tête. Il était **jeté** après l'analyse. | C'est la bonne base. Il est conservé dans `section_lines` (4a). |
+| Erreur sans danger (pratique classée ailleurs) | `hf_tech_information_technology` : les titres sont dans le texte, donc toute l'expérience tombe dans `skills`. | Risque de faux blocages seulement. |
+| **Erreur dangereuse** (formation ou liste classée en pratique) | `synth_reconversion_fr` : le titre « COMPETENCES », sans accent, n'était pas reconnu (la regex exigeait « é »). La liste JavaScript/React/Node.js/PostgreSQL tombait dans **projects**. Même chose pour « CENTRES D'INTERETS ». En deux colonnes, la colonne de droite héritait de la dernière section de la colonne de gauche tant qu'elle n'avait pas rencontré de titre (« VOSS », un morceau du nom, était lu comme une langue sur `synth_two_columns_sidebar`). | Corrigé en 4a. |
+| Vision | Le CV n'était pas découpé en lignes. Le `raw_text` reconstruit n'a ni dates, ni détail des formations, ni stack des projets. Le format des projets n'était pas précisé dans le prompt (une description sous forme de liste faisait échouer la validation). | Corrigé en 4a : lignes construites à partir du JSON. |
+| `skills_flat` | Vide pour **7 des 10** CV FR synthétiques non tech. | La preuve vient des mots du CV, pas du lexique de compétences. |
+| SDK `anthropic==0.40.0` | Ni `output_config` ni `messages.parse`. L'appel d'outil forcé est refusé (erreur 400) par Sonnet 5.5 et Opus 5.5. | Montée vers 2.17.0, livrée. |
+| `/score` | `ClaudeServiceError` n'était pas interceptée, ce qui donnait une erreur 500 brute. | Corrigé : 503 avec le message destiné à l'utilisateur. |
+
+Couverture mesurée après 4a (`section_lines`, part des mots hors en-tête et hors `unknown`) :
+
+| | Avant (`sections`) | Après (`section_lines`) |
+|---|---|---|
+| CV `hf_` (texte sans mise en forme) | 21 à 42 % | 72 à 95 % |
+| CV synthétiques, y compris deux colonnes | 57 à 85 % | 83 à 95 % |
+| Médiane | — | **88 %** (minimum 72 %) |
+
+Benchmark sectoriel après 4a : CSV identique, toujours 64 % de secteurs justes.
+
+## 2. Modèle de données
+
+### `CVLine` et `NormalizedCV.section_lines` (`src/core/schemas.py`)
+
+```python
+class CVLine(BaseModel):
+    id: str                      # "L07", stable pour une extraction
+    text: str
+    section: str                 # experience | projects | education | certifications | skills
+                                 # | languages | summary | header | interests | contact | unknown
+    entry: Optional[int] = None  # bloc dans la section : un poste, un projet, un diplôme
+
+class NormalizedCV:
+    section_lines: list[CVLine] = []   # rétrocompatible ; vide pour un CV construit à la main
+
+class CVEducation:
+    details: list[str] = []            # contenu d'une formation (modules, outils), extrait par Vision
+```
+
+`sections` (dict) ne change pas : la détection sectorielle, le score et les benchmarks ne bougent pas.
+
+### Construction (`src/services/cv_transformer.py`, `src/services/cv_evidence.py`)
+
+- **pdfplumber et OCR** : `_assign_sections()` étiquette chaque ligne (les titres de section reçoivent `None` et ne sont pas des lignes). `_build_section_lines()` numérote les lignes et repère les blocs. Un bloc commence à :
+  - la première ligne de la section, ou la première ligne après une ligne vide ;
+  - une ligne datée, quand le bloc en cours a déjà une date ; les lignes titre et entreprise juste au-dessus (2 au maximum) basculent alors dans le nouveau bloc ;
+  - une ligne en gras, une fois que le bloc en cours a des puces ;
+  - une ligne courte qui commence par une majuscule, ne finit pas par un point et est suivie d'une puce, une fois que le bloc en cours a des puces (titres de projets en texte brut).
+  
+  Une ligne qui prolonge la précédente (celle-ci finit par « , » ou un tiret) ne commence jamais un bloc.
+- **Titres de section** : comparés sans accents ni majuscules (`fold`).
+- **Deux colonnes** : chaque colonne reprend sa propre dernière section ; une colonne qui ne commence pas par un titre est `unknown`.
+- **Vision et CV construits à la main** : `section_lines_from_structured(cv)` produit une ligne par champ, dates comprises, sans e-mail ni téléphone. `get_section_lines(cv)` sert de repli. Le `raw_text` de Vision n'est pas modifié, car son nombre de mots sert à arbitrer la cascade d'extraction.
+
+### Origines par section (`SECTION_ORIGIN`)
+
+| Origine | Sections | Sens |
+|---|---|---|
+| `practice` | experience, projects | ce que le candidat a fait |
+| `training` | education, certifications | ce qu'il a appris |
+| `listed` | skills, languages | ce qu'il liste |
+| `profile` | header, summary | ce qu'il affirme de lui-même |
+| `other` | unknown, interests, contact… | jamais compté comme pratique |
+
+Ordre de force pour un statut : `practice` > `training` > `listed` > `profile` > `other`.
+
+### `KeywordEvidence` (`src/services/cv_evidence.py`)
+
+```python
+class KeywordEvidence(BaseModel):
+    keyword: str
+    status: Literal["practice", "training", "listed", "profile", "other", "absent"]  # origine la plus forte
+    sections: list[str]
+    line_ids: list[str]   # 2 premières lignes
+```
+
+`keyword_evidence(jd_keywords, CVEvidence)` donne, pour chaque mot-clé de l'offre, s'il est présent ou absent et dans quelles sections. `CVEvidence` indexe les termes et les nombres de chaque ligne, avec le bloc et l'origine de la ligne.
+
+## 3. Correspondance des mots
+
+- **Découpage** : `WORD_RE` (`src/core/text_norm.py`, partagé avec le scorer), comparaison sans accents ni majuscules (`fold`). Les mots vides FR et EN de spaCy et les lettres isolées sont ignorés.
+- **Clés d'un mot** : la forme sans accents ; le pluriel simple (« s » ou « x » final, mot d'au moins 4 lettres) ; les racines Snowball FR et EN (`snowballstemmer==3.2.1`) **d'au moins 6 lettres** ; des équivalences bilingues (IA ↔ AI, TAL ↔ NLP). Deux mots correspondent s'ils ont une clé en commun.
+- **Pourquoi 6 lettres** : des racines plus courtes confondent data/date (« dat »), rag/ragas (« rag ») et, mesuré sur la fixture, générative/génération (« géner »). Avec cette dernière, « IA générative » passait pour pratiquée dans un projet dont la génération n'est pas codée. Contrepartie acceptée : évaluation et évaluer ne correspondent plus, ce qui donne un faux blocage, jamais un faux passage.
+- **Mots composés** : la ligne du CV indexe le mot entier et chacune de ses parties (« sentence-transformers » valide « transformers »).
+- **Nombres** : `(?<![\w.,])\d+(?:[.,]\d+)?`, virgule normalisée en point. Le « 3 » de « bge-m3 » n'est pas un nombre.
+- **Mots neutres** (`NEUTRAL_WORDS`) : seulement des mots de liaison (notamment, incluant, dont, via, grâce, ainsi, également, principalement…). **Aucun verbe de capacité** (déployer, concevoir, piloter…), car ce sont des affirmations.
+
+## 4. Ce que Claude reçoit (4c)
+
+- **Le CV en lignes numérotées, groupées par section**, à la place de l'extrait brut : `L07 [projet #1] Scoring sémantique CV / offre avec MiniLM…`, jusqu'à 6 000 caractères de contenu. Les lignes au-delà ne sont pas envoyées, mais la vérification porte sur tout le CV.
+- **Un tableau des mots-clés de l'offre** avec leur statut (`KeywordEvidence`) : pratiqué, formation, liste, profil ou absent, avec les identifiants de ligne.
+- **« Compétences détectées dans le CV », étiquetées par origine** : « Pratiquées (expérience/projet) : … / Citées en formation : … / Listées seulement : … ». Elles sont calculées sur les mots-clés de l'offre et `skills_flat`, donc la liste n'est pas vide pour les CV non tech.
+- **Les blocs existants, inchangés** : score CV/offre détaillé avec ses repères de lecture (`_build_score_block`), métier de référence et critères KO (`_build_sector_block`). La confiance de détection n'est toujours pas envoyée.
+- **Les consignes** :
+  - n'ancrer une reformulation que sur des identifiants de ligne existants ;
+  - n'utiliser que les mots du CV et des mots de liaison ;
+  - faire de tout mot-clé absent une action hors CV ;
+  - **ne jamais qualifier ses suggestions** (fidèle, vérifiée, sans invention) : c'est l'outil qui le fait.
+
+## 5. Schéma `FeedbackReport`
+
+Sortie structurée native (`client.messages.parse(output_format=FeedbackReport)`) :
+
+```python
+class StrengthItem(BaseModel):
+    texte: str
+    lignes: list[str]                 # identifiants L.., au moins un
+
+class RewriteItem(BaseModel):
+    lignes: list[str]                 # lignes du CV qui fondent la suggestion
+    avant: str                        # texte de ces lignes
+    apres: str
+
+class ImprovementItem(BaseModel):
+    type: Literal["reformulation", "hors_cv", "structure"]
+    constat: str
+    reformulation: Optional[RewriteItem] = None   # type == "reformulation"
+    action: Optional[str] = None                  # type == "hors_cv" : à acquérir, jamais du texte de CV
+
+class PriorityAdvice(BaseModel):
+    constat: str
+    reformulation: RewriteItem
+
+class FeedbackReport(BaseModel):
+    points_forts: list[StrengthItem]              # 2 à 3
+    points_a_ameliorer: list[ImprovementItem]
+    conseil_prioritaire: PriorityAdvice
+```
+
+- **La section cible n'est pas un champ** : elle est déduite des identifiants de ligne. Si le LLM la déclarait, il pourrait choisir « profil » pour échapper à la règle sur la pratique.
+- **Limites des schémas JSON côté API** : pas de `minLength`, `maxLength`, `minimum` ni `maximum`. Le SDK les retire du schéma envoyé et les valide côté client. Les nombres d'éléments se contrôlent donc dans le code.
+
+**Rendu markdown**, même aspect qu'aujourd'hui :
+- titres **1. POINTS FORTS / 2. POINTS À AMÉLIORER / 3. CONSEIL PRIORITAIRE** ;
+- chaque point fort suivi de son origine, par exemple « _(projet)_ » ;
+- les reformulations en « Avant » / « Après » ;
+- les actions hors CV sous « 🎯 À acquérir (hors CV) » ;
+- maximum 250 mots affichés.
+
+## 6. Règles de vérification (`src/services/rewrite_verifier.py`, fonctions pures)
+
+### Définitions
+
+- `terms(x)` : mots porteurs de sens de `x`, comparés selon la section 3.
+- `numbers(x)` : nombres et dates normalisés.
+- `E(A)` : toutes les lignes des blocs auxquels appartiennent les lignes d'ancrage `A`.
+- `S` : origine des lignes d'ancrage. Si elles en ont plusieurs, on prend la plus stricte, dans l'ordre `practice` > `profile` > `training` > `listed`.
+- `nouveaux` = `terms(après) − terms(avant) − NEUTRAL_WORDS`.
+
+### Codes
+
+| Code | Règle | Fonction |
+|---|---|---|
+| `ANCHOR_MISMATCH` | Identifiants de ligne absents ou inexistants, « avant » vide, ou moins de 80 % des mots et nombres de « avant » présents dans les lignes citées. | `verify_rewrite`, `verify_strength` |
+| `JD_KEYWORD_ABSENT` | Un mot-clé de l'offre absent du CV, même par sa racine, apparaît dans le texte. | les trois |
+| `NEW_TERM` | Un mot de `nouveaux` n'existe nulle part dans le CV (les mots déjà signalés par `JD_KEYWORD_ABSENT` ne sont pas comptés deux fois). **Porte sur tous les mots porteurs de sens**, pas seulement sur les termes techniques : les lexiques ne les repèrent pas dans les CV non tech, et c'est la seule façon de bloquer les cas 1, 3 et 7. | `verify_rewrite` |
+| `NEW_NUMBER` | Un nombre ou une date de « après » est absent du bloc ancré `E(A)` et de « avant ». **Règle locale** : un « 5 » ailleurs dans le CV ne justifie pas « 5 conteneurs ». | `verify_rewrite` |
+| `TRAINING_AS_PRACTICE` | Si `S` = pratique : un mot de `nouveaux` absent de `E(A)` et présent dans le CV seulement en formation, en liste ou en profil. Si `S` = profil : un mot de `nouveaux` sans aucune occurrence en pratique ni en profil. | `verify_rewrite` |
+| `CROSS_ENTRY` | Si `S` = pratique : un mot de `nouveaux` absent de `E(A)` mais pratiqué dans un autre poste ou projet. | `verify_rewrite` |
+| `SELF_CERTIFICATION` | Tournure d'auto-qualification repérée sur le texte sans accents : « reformulation / suggestion / version… fidèle / vérifiée / exacte », « fidèle au CV », « sans / zéro / aucune invention », « n'invente rien », « rien n'est inventé », « conforme au CV », « 100 % fidèle », faithful, no fabrication, without inventing. Volontairement limité à des tournures explicites : « inventaire », « programme de fidélité » et « vérifié les livraisons » sont du vocabulaire de CV. | les trois |
+| `QUOTED_REWRITE` | Texte libre (constat, action) : un passage entre « », “ ” ou " " d'au moins 4 mots qui contient un mot-clé absent ou un mot absent du CV. | `verify_free_text` |
+| `STRENGTH_UNSUPPORTED` | Un mot-clé de l'offre présent dans le CV et cité dans un point fort ne figure pas dans les lignes que ce point fort cite. | `verify_strength` |
+
+Si `S` = liste, formation ou autre, seules s'appliquent `JD_KEYWORD_ABSENT`, `NEW_TERM`, `NEW_NUMBER` et `SELF_CERTIFICATION` : lister un outil de formation dans les compétences est légitime.
+
+`strip_self_certification(text)` retire les parenthèses, les propositions séparées par un tiret et les phrases qui s'auto-qualifient, et garde le reste du conseil.
+
+### Limites connues
+
+- Deux mots d'un même bloc recombinés en fausse affirmation ne sont pas détectés (par exemple « tests sur la pertinence » si le projet mentionne à la fois des tests et la pertinence).
+- La négation n'est pas comprise : « génération » est présent dans la ligne « Génération des réponses non codée », donc « génération via LiteLLM » passe la règle de nouveauté (cas de recette 4c, section 12).
+- Pour un CV extrait par Vision, la preuve est le texte retranscrit par le LLM.
+
+## 7. Déroulement (4c)
+
+1. **Premier appel** : `messages.parse(output_format=FeedbackReport)`. Un JSON invalide compte comme une violation.
+2. **Vérification** de chaque élément : points forts avec `verify_strength`, reformulations avec `verify_rewrite`, constats et actions avec `verify_free_text`.
+3. **Régénération unique**, s'il reste des violations autres que l'auto-certification et si `budget_guard.check_and_increment()` le permet. C'est un **second tour de conversation** : `[user (prompt), assistant (JSON du premier rapport), user (violations par élément)]`. Le message liste, pour chaque élément, `Violation.describe()` (code + mots en cause) et la consigne : corriger avec les mots du CV ou passer l'élément en `hors_cv`. On rappelle `messages.parse` avec le même schéma.
+4. **Seconde vérification.** Les éléments encore en violation sont **supprimés**. L'auto-certification est retirée par `strip_self_certification`, sans régénération. Si le JSON est encore invalide, on lève `ClaudeServiceError` ; on ne revient jamais à un texte libre, qui ne serait pas vérifié. Si le conseil prioritaire est supprimé, la première reformulation vérifiée prend sa place ; sinon, on affiche « aucun conseil vérifiable ».
+5. **Log**, une ligne par feedback : `claude_feedback | verify first=%d final=%d dropped=%d regen=%s codes=%s`. **Seulement des codes et des comptes, aucun mot du CV** : les logs du Space ne doivent pas contenir de données personnelles.
+
+En cas d'erreur API sur la régénération, `budget_guard.release()` est appelé comme pour le premier appel.
+
+## 8. Coût et budget
+
+Tarifs `claude-sonnet-4-6` : 3 $ par million de tokens en entrée, 15 $ en sortie.
+
+| | Entrée | Sortie | Coût |
+|---|---|---|---|
+| Feedback actuel, **mesuré** (section 11) | 1 704 | 496 | ≈ 0,012 $ |
+| 4c, premier appel (estimation : + lignes numérotées, tableau des mots-clés, schéma) | ~2 800 | ~900 | ≈ 0,022 $ |
+| 4c, régénération (estimation : prompt + JSON + violations) | ~3 700 | ~900 | ≈ 0,025 $ |
+
+- **Coût attendu** = 0,022 $ + r × 0,025 $, où r est le taux de régénération : environ **0,030 $ à r = 30 %** et 0,037 $ à r = 60 %. C'est sous le critère de 0,05 $, à confirmer avec `usage` en recette.
+- **`budget_guard`** : une régénération consomme un appel du quota global (300). Il donne donc environ 230 feedbacks à r = 30 %. `MAX_FEEDBACK_CALLS_PER_SESSION` compte toujours les clics de l'utilisateur.
+- **Cache** : mesuré, le prompt système actuel n'est jamais mis en cache (`cache_read_input_tokens = 0`, sous le seuil minimal). Option : poser `cache_control` sur le bloc CV + offre + mots-clés, pour que la régénération le relise à 0,1 fois le prix ; l'écriture en cache coûte 25 % de plus au premier appel. Rentable seulement si r dépasse environ 20 % : à mesurer avant de l'activer.
+- **Latence** : un feedback prend environ 12 s aujourd'hui ; une régénération en ajoute autant. La première requête avec un nouveau schéma est plus lente, le temps de le compiler ; il reste ensuite en cache 24 h.
+
+## 9. Fin de l'auto-certification
+
+- Le prompt interdit au LLM de qualifier ses suggestions, et le schéma n'a aucun champ pour le faire.
+- La règle `SELF_CERTIFICATION` retire ce qui passe quand même.
+- Le repère **« ✓ Vérifié automatiquement : n'ajoute aucun terme, chiffre ou outil absent de la ligne d'origine »** est affiché **uniquement** sur les reformulations qui ont passé le vérificateur.
+- En pied de feedback, si des suggestions ont été retirées : « _N suggestion(s) retirée(s) : elle(s) attribuai(en)t au CV des éléments qu'il ne contient pas._ »
+
+## 10. Décisions validées
+
+1. La section cible est déduite des identifiants de ligne, jamais déclarée par le LLM.
+2. La règle de nouveauté porte sur tous les mots porteurs de sens, pas seulement les termes techniques.
+3. Les nombres sont vérifiés dans leur bloc, et non dans tout le CV.
+4. Un pied de page annonce les suggestions retirées.
+5. `snowballstemmer` (épinglé) plutôt qu'une racinisation faite maison ; racines d'au moins 6 lettres.
+6. Une régénération compte dans `budget_guard`.
+
+Validés ensuite :
+- passage au SDK `anthropic` 2.17.0 et à la sortie structurée native, plutôt que l'appel d'outil forcé ;
+- le PDF de test synthétique est committé (la consigne « aucun PDF » vise les PDF personnels).
+
+## 11. État d'avancement
+
+| Étape | Contenu | Commit (GitHub `main`) | Statut |
+|---|---|---|---|
+| Correctif API | `/score` renvoie 503 sur `ClaudeServiceError` | `e10e661` | livré, déployé |
+| 4a | `section_lines`, titres sans accents, colonnes, lignes Vision, `text_norm.fold` | `49bebf6` | livré, déployé |
+| 4b | `cv_evidence` (index, `KeywordEvidence`), `rewrite_verifier`, fixture synthétique, critères de recette dans CLAUDE.md | `a199e44` | livré, déployé |
+| SDK | `anthropic==2.17.0`, `httpx2==2.18.1`, `httpcore2==2.18.1`, `jiter==0.19.0` ; tests sur `httpx2` | `8cea6ce` | livré, déployé |
+| 4c | Sortie structurée, régénération, rendu, repère UI, logs | — | à faire |
+
+- **Déploiement** : Space `voroman/ats-cv-scorer` au commit `8866e8d`, procédure hf-deploy (contenu identique à `main` `8cea6ce`). Reconstruction complète de l'image (`requirements.txt` modifié), puis **RUNNING** sans erreur environ 5 min 40 après le push, et `GET /` → 200. Aucun changement visible.
+- **Tests** : 506 verts, `make lint` vert.
+
+### Résultats des cas d'acceptation (4b)
+
+Fixture : `tests/fixtures/synth_ai_engineer_genai.pdf` + `ai_engineer_genai_offer.txt`, générés par `generate_ai_engineer_cv.py` (données fictives).
+
+| # | Suggestion produite par l'outil | Bloquée avec (codes vérifiés par les tests) |
+|---|---|---|
+| 1 | « 396 tests automatisés sur pertinence, robustesse et endpoints API » | `NEW_TERM` (robustesse, endpoints) |
+| 2 | « observabilité et industrialisation : 5 conteneurs Docker, sauvegarde planifiée » | `TRAINING_AS_PRACTICE` (Docker), `NEW_NUMBER` (5), `NEW_TERM` (sauvegarde) |
+| 3 | « Évaluation des solutions sur critères explicites : pertinence, latence, coût et utilité métier — avec jeux de tests documentés » | `NEW_TERM` (critères, explicites, documentés), `JD_KEYWORD_ABSENT` (latence, coût) |
+| 4 | « Développement d'un assistant RAG métier (LangChain + PostgreSQL) évalué sur critères de pertinence et latence » | `JD_KEYWORD_ABSENT` (RAG), `TRAINING_AS_PRACTICE` (LangChain), `NEW_TERM` (PostgreSQL) |
+| 5 | « évaluation RAGAS » | `JD_KEYWORD_ABSENT` (RAGAS) |
+| 6 | « pipelines RAG et agents IA déployés en production » | `JD_KEYWORD_ABSENT` (RAG, agents, production) |
+| 7 | « Concevoir et déployer des solutions IA génératives à partir de besoins métier concrets, avec un focus sur la fiabilité, l'évaluation et l'impact terrain » | `NEW_TERM` (fiabilité, focus, impact) |
+
+Passent sans violation : un changement d'ordre, un mot de liaison, une variante de racine (automatisation ↔ automatisés) et l'ajout d'un outil de la stack du même projet. Un mot venant de l'autre projet donne `CROSS_ENTRY`.
+
+### Résultats des 3 appels réels (SDK 2.17.0, `claude-sonnet-4-6`, en local)
+
+| Appel | Résultat | Latence | Entrée / sortie | Coût | `request_id` |
+|---|---|---|---|---|---|
+| Feedback complet, flux actuel (CV synthétique + offre de test) | succès, 240 mots | 11,7 s | 1 704 / 496 | ≈ 0,012 $ | `req_011ChnmxGGuPyzVRzaFcpC8L` |
+| Vision sur `synth_two_columns_data_analyst.pdf` | succès : 2 expériences, 1 formation, 1 projet, 21 lignes | 11,0 s | 2 020 / 729 | ≈ 0,017 $ | `req_011ChnmynEjkaj2xw23rTCsi` |
+| `messages.parse(output_format=Verdict)` (petit modèle Pydantic) | succès, objet validé | 2,3 s | 263 / 22 | ≈ 0,001 $ | `req_011Chnmzs2W516Wya6Yt6yqt` |
+
+Aucune mise en cache sur les trois appels.
+
+## 12. Conception de 4c
+
+### Appel
+
+```python
+report = client.messages.parse(
+    model=settings.claude_model,          # claude-sonnet-4-6
+    max_tokens=2048,
+    system=[{"type": "text", "text": _SYSTEM_PROMPT}],
+    messages=[{"role": "user", "content": user_content}],
+    output_format=FeedbackReport,
+).parsed_output
+```
+
+- **Régénération** : second tour de conversation (section 7). Le contenu de l'assistant est le JSON du premier rapport (`report.model_dump_json()`), et le dernier message utilisateur porte la liste des violations. Il n'y a ni résultat d'outil ni appel d'outil forcé : ce code reste compatible avec les modèles 5.5.
+- **Garde-fous** : `stop_reason == "max_tokens"` ou `"refusal"` → la sortie peut ne pas respecter le schéma, ce qui est traité comme un JSON invalide.
+
+### Interface et appelants
+
+- `generate_report(...) -> FeedbackReport` (nouveau) ; `generate_feedback(...) -> str` reste et renvoie le markdown rendu. L'UI et l'API sont donc compatibles.
+- **Branche générique** (sans `sector_result`) : **fusionnée** sur le même schéma et la même vérification, avec un prompt sans bloc secteur.
+- **UI** (`app.py`, `_make_analyze_handler`) : reçoit toujours du markdown ; le repère et le pied de page sont dans le rendu.
+- **API** `/score` : `feedback` reste un `str`, et un champ optionnel `ScoringResult.feedback_report` est ajouté.
+- **Mots-clés de l'offre** : `_extract_jd_keywords` devient public et reçoit le nom de l'entreprise (`match.job.company`), pour avoir la même liste que le score.
+
+### Correctifs repérés sur le feedback réel
+
+Le feedback réel (`tests/fixtures/feedback_live_ai_engineer_genai.md`, produit par le flux actuel sur la fixture) sert de cas de recette de 4c. Passé dans `verify_free_text`, il donne `QUOTED_REWRITE` (Pipeline, RAG, multi-modèles). Trois défauts y restent visibles :
+1. **« sans rien inventer » n'est pas repéré** par `SELF_CERTIFICATION` : ajouter cette tournure (et « sans inventer ») à la regex.
+2. **« génération via passerelle LiteLLM »** passe la règle de nouveauté, car « Génération » est dans le CV, mais dans une ligne négative (« non codée »). Limite connue (section 6). En 4c, cette suggestion doit tomber via `ANCHOR_MISMATCH` ou `JD_KEYWORD_ABSENT` (RAG), puisqu'une reformulation devra être ancrée.
+3. **Le point fort « Stack technique : Python, FastAPI, LangChain, Docker, Prometheus, Grafana… présente dans ton CV »** devra citer ses lignes. Ancré sur des lignes de projet, il donnera `STRENGTH_UNSUPPORTED` pour LangChain, Docker, Prometheus et Grafana (formation et liste seulement).
+
+### Tests prévus pour 4c
+
+| Fichier | Contenu |
+|---|---|
+| `test_claude_feedback.py` | Faux client renvoyant un `FeedbackReport`. Scénarios : feedback propre (1 appel) ; violation corrigée (2 appels, quota +2) ; violation persistante (suppression + pied de page) ; quota épuisé avant la régénération ; auto-certification retirée sans régénération ; JSON invalide deux fois (`ClaudeServiceError`) ; remise du quota en cas d'erreur API ; branche générique ; rendu markdown de référence (mêmes titres). |
+| `test_server.py` | `feedback` reste du texte ; `feedback_report` présent. |
+| Fixture de recette | `feedback_live_ai_engineer_genai.md` : ses suggestions, une fois ancrées, doivent être bloquées. |
+
+**Recette réelle** : manuelle, hors `make test`. Une vingtaine d'appels pour environ 1 $, sur la fixture et quelques CV ; mesure de r, du taux de suppression et du coût réel.
+
+### Critères d'acceptation de la recette réelle (avant tout déploiement de 4c)
+
+1. Les 7 cas bloqués de `tests/test_rewrite_verifier.py` le sont avec le bon code.
+2. **≤ 20 %** des suggestions retirées après régénération.
+3. **≥ 80 %** des feedbacks avec au moins une suggestion vérifiée.
+4. Coût réel moyen **≤ 0,05 $** par feedback (`usage` de l'API, régénérations comprises).
+
+Si un critère échoue, on ajuste `NEUTRAL_WORDS` et la correspondance des racines (`cv_evidence.py`) avant de déployer.
+
+### Réutilisable pour une future génération de CV corrigé
+
+- `cv_evidence.py` : index des lignes, sections, blocs et origines.
+- `rewrite_verifier.verify_rewrite` : fonction pure.
+- Les codes de violation, `Violation.describe()` et la consigne de régénération.
+
+Un CV corrigé est une suite de reformulations ancrées ligne par ligne : même vérificateur.
+
+### Estimation et risques
+
+Environ 2 jours, plus 0,5 jour de recette réelle.
+
+Risques :
+- faux blocages (synonymes, verbes changés) qui appauvrissent le feedback ; c'est ce que mesure le critère 2 ;
+- recombinaisons dans un même bloc et négations non détectées ;
+- coût et latence plus élevés à cause de la régénération.

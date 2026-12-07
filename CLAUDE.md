@@ -144,6 +144,8 @@ PDF
 
 ## Vérification des reformulations (lot 4)
 
+**Conception complète, état, mesures et plan de 4c : [`docs/lot4_verification_feedback.md`](docs/lot4_verification_feedback.md)** (à lire avant de reprendre 4c). Cas de recette 4c : `tests/fixtures/feedback_live_ai_engineer_genai.md` (feedback réel du flux actuel sur la fixture synthétique).
+
 Le LLM ne juge plus lui-même si une suggestion est fidèle au CV : un vérificateur déterministe le fait. Livré : 4a (`section_lines`) et 4b (`rewrite_verifier`). **Reste 4c** : sortie structurée de Claude, une régénération en cas de violation, rendu markdown, repère « vérifié automatiquement » dans l'UI, log des violations, `budget_guard`.
 
 - **`NormalizedCV.section_lines`** : chaque ligne de contenu, avec sa section et son bloc (poste, projet, diplôme). C'est le découpage ligne à ligne du transformer, qui était jeté auparavant. Il couvre 72 à 95 % des mots hors en-tête (médiane 88 %). `sections` reste reconstruit à partir des champs structurés et ne sert pas de preuve. Pour Vision, les lignes sont construites à partir du JSON (`section_lines_from_structured`), et `raw_text` n'est pas modifié.

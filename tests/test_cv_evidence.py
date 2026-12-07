@@ -189,6 +189,7 @@ def test_line_ids_are_sequential_and_headings_skipped(transformer):
         "synth_two_columns_simple.pdf",
         "synth_two_columns_sidebar.pdf",
         "sample_cv_ml_engineer_junior.pdf",
+        "synth_ai_engineer_genai.pdf",
     ],
 )
 def test_section_lines_cover_the_cv_body(transformer, pdf):

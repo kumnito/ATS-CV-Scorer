@@ -14,6 +14,7 @@ venv/
 !tests/fixtures/sample_cv_ml_engineer_junior.pdf
 !tests/fixtures/synth_two_columns_simple.pdf
 !tests/fixtures/synth_two_columns_sidebar.pdf
+!tests/fixtures/synth_ai_engineer_genai.pdf
 uploads/
 tests/fixtures/benchmark_report.csv
 # Généré au démarrage par init_lexicons() si absent (make update-lexicons pour forcer la mise à jour)

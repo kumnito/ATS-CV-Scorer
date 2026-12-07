@@ -8,16 +8,13 @@ from spacy.lang.en.stop_words import STOP_WORDS as EN_STOP_WORDS
 from spacy.lang.fr.stop_words import STOP_WORDS as FR_STOP_WORDS
 
 from src.core.schemas import NormalizedCV, ScoreBreakdown, ScoringResult
-from src.core.text_norm import fold
+from src.core.text_norm import WORD_RE, fold
 
 # Keyword extraction (lot 3, H3). Words are compared accent- and case-folded
 # ("Développeur" == "developpeur"), so the stop lists are folded too.
 _TOP_KEYWORDS = 40
 _MIN_KEYWORD_LEN = 3
-# Unicode word, optionally joined by "." or "-" ("node.js", "aide-soignant",
-# "e-commerce"), "+" / "#" allowed inside ("c++", "c#"). Apostrophes split
-# French elisions ("d'expérience" → "d", "expérience").
-_WORD_RE = re.compile(r"[^\W\d_][\w+#]*(?:[.\-][^\W_][\w+#]*)*")
+_WORD_RE = WORD_RE
 # Job-ad boilerplate: present in almost every offer, says nothing about the job.
 # Measured on the lot-3 French set: removing it raises the keyword-score AUC
 # from 0.864 to 0.895 on the out-of-sample pool.

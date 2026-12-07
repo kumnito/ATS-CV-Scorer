@@ -31,6 +31,7 @@ src/
     sector_profiles.py — dataclass SectorProfile
     sector_registry.py — 134 profils en 23 secteurs + ALL_PROFILES + GENERIC_PROFILE
     budget_guard.py    — quota global appels Claude (fichier JSON persistant)
+    text_norm.py       — fold() (casse + accents) et WORD_RE, partagés parsing / scoring / vérification
   services/
     cv_transformer.py      — extraction PDF cascade 3 niveaux, layout-aware
     vision_extractor.py    — niveau 3 Vision LLM
@@ -42,6 +43,9 @@ src/
     criteria_evaluator.py  — fonctions d'évaluation binaires (0/100)
     cv_quality_scorer.py   — CVQualityScorer : orchestre critères + ProfileStrength
     claude_feedback.py     — ClaudeFeedback : prompt sectoriel enrichi, budget guard
+    cv_evidence.py         — origines des sections, index des termes du CV (racines),
+                             preuve par mot-clé de l'offre (lot 4)
+    rewrite_verifier.py    — vérification déterministe des reformulations (fonctions pures, lot 4)
     lexicon_builder.py     — LexiconBuilder (ESCO) — utilisé off-line, pas en runtime
     job_matcher.py         — find_matching_jobs() : multi-requêtes, dédup, seuil
     job_providers/
@@ -69,6 +73,9 @@ tests/
     corpus_labels.json     — vérité terrain : secteurs/profils attendus, offre
                              adaptée, codes ROME par métier
     generate_fr_cvs.py     — 10 CVs synthétiques FR (données fictives)
+    generate_ai_engineer_cv.py — CV AI Engineer synthétique + offre IA générative
+                             (synth_ai_engineer_genai.pdf, ai_engineer_genai_offer.txt,
+                             committés) : cas d'acceptation du vérificateur
     benchmark_sectoriel.csv
 benchmarks/
   measure_scoring.py       — mesures du scoring (lot 2) + jeu FR (--fr-set,
@@ -92,7 +99,8 @@ benchmarks/
 ```
 PDF
  → CVTransformer (pdfplumber → OCR → Vision LLM)
- → NormalizedCV (raw_text, header, experience, education, projects, skills)
+ → NormalizedCV (raw_text, header, experience, education, projects, skills,
+                 section_lines : chaque ligne étiquetée section + bloc)
  → NLPPipeline.parse_normalized()
  → NormalizedCV enrichi (job_title, location, postal_code, skills_flat, sector)
  → SectorDetector.detect()                  → SectorDetectionResult
@@ -134,6 +142,32 @@ PDF
 - Sans `sector_result` : prompt générique original (comportement pré-Phase F).
 - `app.py` transmet `sector_result_state` + `quality_report_state.criteria_results` au handler "Analyser cette offre".
 
+## Vérification des reformulations (lot 4)
+
+Le LLM ne juge plus lui-même si une suggestion est fidèle au CV : un vérificateur déterministe le fait. Livré : 4a (`section_lines`) et 4b (`rewrite_verifier`). **Reste 4c** : sortie structurée de Claude, une régénération en cas de violation, rendu markdown, repère « vérifié automatiquement » dans l'UI, log des violations, `budget_guard`.
+
+- **`NormalizedCV.section_lines`** : chaque ligne de contenu, avec sa section et son bloc (poste, projet, diplôme). C'est le découpage ligne à ligne du transformer, qui était jeté auparavant. Il couvre 72 à 95 % des mots hors en-tête (médiane 88 %). `sections` reste reconstruit à partir des champs structurés et ne sert pas de preuve. Pour Vision, les lignes sont construites à partir du JSON (`section_lines_from_structured`), et `raw_text` n'est pas modifié.
+- **Origines** : `practice` (experience, projects), `training` (education, certifications), `listed` (skills, languages), `profile` (header, summary), `other` (unknown, intérêts…, jamais compté comme pratique).
+- **Règles de `verify_rewrite`** :
+  - `JD_KEYWORD_ABSENT` : mot-clé de l'offre absent du CV ;
+  - `NEW_TERM` : mot porteur de sens absent du CV ;
+  - `NEW_NUMBER` : nombre ou date absent **du bloc** ancré ;
+  - `TRAINING_AS_PRACTICE` : terme vu seulement en formation, en liste ou en profil, ajouté à une ligne d'expérience ou de projet (ou terme de formation ou de liste ajouté au profil) ;
+  - `CROSS_ENTRY` : terme venant d'un autre poste ou projet ;
+  - `ANCHOR_MISMATCH` : lignes citées introuvables, ou « avant » différent de ces lignes ;
+  - `SELF_CERTIFICATION` : la suggestion se dit fidèle ou sans invention.
+  
+  La section cible est déduite des identifiants de ligne, jamais déclarée par le LLM.
+- **Correspondance des termes** : comparaison sans accents ni majuscules, pluriel simple, racines Snowball FR/EN (`snowballstemmer==3.2.1`) **d'au moins 6 lettres**. Des racines plus courtes confondent data/date, rag/ragas et générative/génération (« IA générative » passait pour pratiquée). Contrepartie : évaluation/évaluer ne correspondent plus, ce qui donne un faux blocage, jamais un faux passage. Mots neutres admis sans preuve : `NEUTRAL_WORDS` (liaisons uniquement, aucun verbe de capacité).
+- **Limite connue** : deux mots d'un même bloc recombinés en fausse affirmation ne sont pas détectés.
+- **Critères d'acceptation de la recette réelle (avant tout déploiement de 4c)** :
+  1. les 7 cas bloqués de `tests/test_rewrite_verifier.py` le sont avec le bon code ;
+  2. **≤ 20 %** des suggestions retirées après régénération ;
+  3. **≥ 80 %** des feedbacks avec au moins une suggestion vérifiée ;
+  4. coût réel moyen **≤ 0,05 $** par feedback (`usage` de l'API, régénérations comprises).
+  
+  Si un critère échoue, on ajuste `NEUTRAL_WORDS` et la correspondance des racines (`cv_evidence.py`) avant de déployer.
+
 ## API REST (v0.3.0)
 
 - `/score` : CVTransformer + NLPPipeline + SectorDetector + CVQualityScorer + SemanticScorer + ClaudeFeedback (optionnel). `ATSResponse` inclut `detected_sector`, `detected_profile`, `detection_confidence`, `criteria_results`.
@@ -150,12 +184,16 @@ PDF
 - **`job_title` bruité** : le champ peut contenir nom, téléphone, email. Le n-gram windowing (2–4 mots) dans `_compute_title_scores` permet d'extraire "devops engineer" d'une chaîne bruitée.
 - **France Travail OAuth2** : l'application francetravail.io doit être **abonnée** à l'API "Offres d'emploi v2" (souscription distincte de la création de l'app). Sinon : `invalid_client` sur le token endpoint même avec des credentials valides.
 - **`font_mono` Gradio 4.44** : doit être une liste (`[gr.themes.GoogleFont(...)]`), pas un objet nu.
+- **`/score` et erreurs Claude** : `ClaudeServiceError` → 503 avec le message destiné à l'utilisateur (c'était un 500 brut).
 - **`/health` absent du Space HF** : l'API FastAPI n'est pas montée dans `app.py` (`demo.launch()` seul). Tout ping/monitoring externe doit viser `/`, pas `/health` (404). Cf. `.github/workflows/keep-alive.yml`.
+- **Titres de section sans accents** : `_match_section_name` compare sans accents (`fold`). Avant, « COMPETENCES » n'était pas reconnu, et la liste de compétences était lue comme un projet (synth_reconversion_fr).
+- **CV en deux colonnes** : chaque colonne reprend sa propre dernière section. Une colonne droite qui ne commence pas par un titre est `unknown`, au lieu d'hériter de la dernière section de la colonne gauche.
+- **Puce « • » en Helvetica reportlab** : pdfplumber la lit `(cid:127)`, qui n'est pas reconnu comme puce. Les fixtures générées utilisent « - ».
 - **Variables CSS Gradio dark mode** : utiliser `--body-text-color(-subdued)`, `--background-fill-primary/secondary`, `--border-color-primary`. Les noms comme `--color-text-primary` n'existent pas dans cette version.
 
 ## État actuel
 
-- **439 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`).
+- **506 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`) ; vérificateur de reformulations couvert par `synth_ai_engineer_genai.pdf` (`generate_ai_engineer_cv.py`).
 - **Benchmark sectoriel** : mesure la **justesse** (secteur détecté ∈ secteurs attendus de `corpus_labels.json`, `non_detecte` = faux), et non le seul taux de détection. Sur 25 CVs : secteur juste 64 % (16/25 ; 71 % EN, 55 % FR), précision parmi les CVs détectés 89 %. Objectif ≥ 80 % non atteint. `make benchmark-sectoriel` génère `tests/fixtures/benchmark_sectoriel.csv`.
 - **Déployé** : HF Spaces `voroman/ats-cv-scorer`, remote `hf`.
 - **Keep-alive HF** : `.github/workflows/keep-alive.yml` — ping de `/` toutes les 6h (le Space `cpu-basic` s'endort après 48h d'inactivité). `workflow_dispatch` pour un ping manuel. Seul workflow du repo — **il n'y a pas de CI GitHub** (tests/lint restent locaux via `make test` / `make lint`). GitHub désactive les workflows `schedule` sur les repos publics après 60 jours sans commit : si le Space s'endort, vérifier d'abord l'onglet Actions.

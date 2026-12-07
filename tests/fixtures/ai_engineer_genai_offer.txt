@@ -1,0 +1,16 @@
+AI Engineer – IA générative (H/F)
+
+NovaData, éditeur fictif de logiciels pour l'assurance, recrute un AI Engineer pour son équipe IA générative à Lille.
+
+Vos missions
+- Concevoir et déployer en production des pipelines RAG et des agents IA à partir des besoins métier.
+- Construire des agents avec LangChain et LangGraph, connectés aux outils internes.
+- Mettre en place l'évaluation des pipelines RAG avec RAGAS : pertinence, fidélité, latence et coût.
+- Industrialiser les solutions : conteneurs Docker, CI/CD, observabilité (Prometheus, Grafana).
+- Suivre la qualité des agents en production et itérer avec les équipes métier.
+
+Profil recherché
+- Première expérience en IA générative : RAG, agents, prompt engineering.
+- Maîtrise de Python, FastAPI et des bases vectorielles (PostgreSQL, pgvector).
+- Pratique de l'évaluation RAG (RAGAS ou équivalent) et du déploiement en production.
+- Sens du terrain et goût pour les besoins métier concrets.

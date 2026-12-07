@@ -70,33 +70,15 @@ EXPERIMENT_NAME = "lot2_scoring_measure"
 SECTOR_THRESHOLD = 0.30  # sector_detector._CONFIDENCE_THRESHOLD
 MIN_SCORE_THRESHOLD = 25.0  # job_matcher._MIN_SCORE_THRESHOLD
 
-# Ground truth for the 15-CV corpus. The production benchmark only measures the
-# share of CVs that are *not* `non_detecte`; this labelling (manual, derived
-# from the file names and contents) allows an actual precision. Ambiguous CVs
-# accept several sectors. Profiles = None → only the sector is checked.
+# Ground truth for the corpus, shared with tests/benchmark_sectoriel.py
+# (tests/fixtures/corpus_labels.json, manual labelling). The production
+# benchmark used to measure only the share of CVs that are *not* `non_detecte`;
+# this labelling allows an actual precision. Ambiguous CVs accept several
+# sectors. Profiles = None → only the sector is checked.
+LABELS_JSON = ROOT / "tests" / "fixtures" / "corpus_labels.json"
 CORPUS_LABELS: dict[str, tuple[set[str], set[str] | None]] = {
-    "hf_data_data_science.pdf": (
-        {"Informatique & Digital"}, {"data_scientist", "ml_engineer", "data_analyst"}),
-    "hf_data_database.pdf": ({"Informatique & Digital"}, None),
-    "hf_engineering_civil_engineer.pdf": (
-        {"BTP & Construction"}, {"conducteur_travaux", "chef_chantier"}),
-    "hf_engineering_mechanical_engineer.pdf": ({"Industrie & Fabrication"}, None),
-    "hf_non-tech_health_and_fitness.pdf": ({"Sport"}, {"coach", "educateur_sportif"}),
-    "hf_non-tech_human_resources.pdf": ({"RH & Recrutement"}, None),
-    "hf_sales_business_analyst.pdf": (
-        {"Banque & Assurance", "Finance & Comptabilité", "Informatique & Digital"}, None),
-    "hf_sales_sales.pdf": ({"Commerce & Distribution"}, None),
-    "hf_tech_devops.pdf": ({"Informatique & Digital"}, {"devops"}),
-    "hf_tech_information_technology.pdf": ({"Informatique & Digital"}, None),
-    "synth_reconversion_fr.pdf": ({"Informatique & Digital"}, {"developpeur_web"}),
-    "synth_single_column_backend_engineer.pdf": (
-        {"Informatique & Digital"}, {"developpeur_web", "architecte_logiciel", "devops"}),
-    "synth_single_column_marketing_manager.pdf": (
-        {"Marketing & Communication"}, {"marketing_manager", "chef_produit"}),
-    "synth_two_columns_data_analyst.pdf": ({"Informatique & Digital"}, {"data_analyst"}),
-    "synth_two_columns_product_manager.pdf": (
-        {"Informatique & Digital", "Marketing & Communication"},
-        {"product_manager", "chef_produit"}),
+    name: (set(lab["sectors"]), set(lab["profiles"]) if lab["profiles"] is not None else None)
+    for name, lab in json.loads(LABELS_JSON.read_text(encoding="utf-8"))["cvs"].items()
 }
 
 # All-caps section header line (accents allowed), e.g. "PROJETS", "COMPÉTENCES TECHNIQUES".
@@ -363,6 +345,9 @@ def detection_accuracy(rows: list[dict], cfg: str, threshold: float) -> tuple[fl
 
 
 def main() -> None:  # noqa: C901 — linear measurement script
+    from tests.fixtures.ensure_corpus import ensure_sample_cvs
+
+    ensure_sample_cvs(CORPUS_DIR)  # PDFs are git-ignored: rebuild what is missing
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--private-dir", type=Path, default=PRIVATE_DIR)
     ap.add_argument("--out-dir", type=Path, default=PRIVATE_DIR / "results")

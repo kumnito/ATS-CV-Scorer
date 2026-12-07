@@ -1,0 +1,43 @@
+{
+  "_doc": "Vérité terrain du corpus tests/fixtures/sample_cvs/ (étiquetage manuel, lot 2 + lot 3). sectors : secteurs acceptés (SECTOR_DISPLAY_NAMES). profiles : profile_id acceptés, null = seul le secteur est vérifié. group : regroupement historique du résumé benchmark_sectoriel (tech / non_tech / autre). lang : langue du CV. offer : identifiant de l'offre adaptée dans benchmarks/private/offres_fr/ (null = pas d'offre dédiée).",
+  "cvs": {
+    "hf_data_data_science.pdf": {"lang": "en", "group": "tech", "sectors": ["Informatique & Digital"], "profiles": ["data_scientist", "ml_engineer", "data_analyst"], "offer": null},
+    "hf_data_database.pdf": {"lang": "en", "group": "tech", "sectors": ["Informatique & Digital"], "profiles": null, "offer": null},
+    "hf_engineering_civil_engineer.pdf": {"lang": "en", "group": "non_tech", "sectors": ["BTP & Construction"], "profiles": ["conducteur_travaux", "chef_chantier"], "offer": null},
+    "hf_engineering_mechanical_engineer.pdf": {"lang": "en", "group": "non_tech", "sectors": ["Industrie & Fabrication"], "profiles": null, "offer": null},
+    "hf_non-tech_health_and_fitness.pdf": {"lang": "en", "group": "non_tech", "sectors": ["Sport"], "profiles": ["coach", "educateur_sportif"], "offer": null},
+    "hf_non-tech_human_resources.pdf": {"lang": "en", "group": "non_tech", "sectors": ["RH & Recrutement"], "profiles": null, "offer": null},
+    "hf_sales_business_analyst.pdf": {"lang": "en", "group": "non_tech", "sectors": ["Banque & Assurance", "Finance & Comptabilité", "Informatique & Digital"], "profiles": null, "offer": null},
+    "hf_sales_sales.pdf": {"lang": "en", "group": "non_tech", "sectors": ["Commerce & Distribution"], "profiles": null, "offer": null},
+    "hf_tech_devops.pdf": {"lang": "en", "group": "tech", "sectors": ["Informatique & Digital"], "profiles": ["devops"], "offer": null},
+    "hf_tech_information_technology.pdf": {"lang": "en", "group": "tech", "sectors": ["Informatique & Digital"], "profiles": null, "offer": null},
+    "synth_reconversion_fr.pdf": {"lang": "fr", "group": "autre", "sectors": ["Informatique & Digital"], "profiles": ["developpeur_web"], "offer": "developpeur_web"},
+    "synth_single_column_backend_engineer.pdf": {"lang": "en", "group": "tech", "sectors": ["Informatique & Digital"], "profiles": ["developpeur_web", "architecte_logiciel", "devops"], "offer": null},
+    "synth_single_column_marketing_manager.pdf": {"lang": "en", "group": "autre", "sectors": ["Marketing & Communication"], "profiles": ["marketing_manager", "chef_produit"], "offer": null},
+    "synth_two_columns_data_analyst.pdf": {"lang": "en", "group": "tech", "sectors": ["Informatique & Digital"], "profiles": ["data_analyst"], "offer": "data_analyst"},
+    "synth_two_columns_product_manager.pdf": {"lang": "en", "group": "autre", "sectors": ["Informatique & Digital", "Marketing & Communication"], "profiles": ["product_manager", "chef_produit"], "offer": null},
+    "synth_fr_data_analyst.pdf": {"lang": "fr", "group": "tech", "sectors": ["Informatique & Digital"], "profiles": ["data_analyst"], "offer": "data_analyst"},
+    "synth_fr_infirmier.pdf": {"lang": "fr", "group": "non_tech", "sectors": ["Santé & Social"], "profiles": ["infirmier"], "offer": "infirmier"},
+    "synth_fr_macon.pdf": {"lang": "fr", "group": "non_tech", "sectors": ["BTP & Construction"], "profiles": ["macon", "chef_chantier"], "offer": "macon"},
+    "synth_fr_conseiller_vente.pdf": {"lang": "fr", "group": "non_tech", "sectors": ["Commerce & Distribution"], "profiles": ["conseiller_vente", "vendeur"], "offer": "conseiller_vente"},
+    "synth_fr_cuisinier.pdf": {"lang": "fr", "group": "non_tech", "sectors": ["Hôtellerie & Restauration"], "profiles": ["cuisinier", "chef_partie"], "offer": "cuisinier"},
+    "synth_fr_assistant_administratif.pdf": {"lang": "fr", "group": "non_tech", "sectors": ["Juridique & Administratif"], "profiles": ["assistant_administratif"], "offer": "assistant_administratif"},
+    "synth_fr_preparateur_commandes.pdf": {"lang": "fr", "group": "non_tech", "sectors": ["Transport & Logistique"], "profiles": ["preparateur_commandes", "cariste"], "offer": "preparateur_commandes"},
+    "synth_fr_comptable.pdf": {"lang": "fr", "group": "non_tech", "sectors": ["Finance & Comptabilité"], "profiles": ["comptable"], "offer": "comptable"},
+    "synth_fr_infirmier_long.pdf": {"lang": "fr", "group": "non_tech", "sectors": ["Santé & Social"], "profiles": ["infirmier"], "offer": "infirmier"},
+    "synth_fr_comptable_long.pdf": {"lang": "fr", "group": "non_tech", "sectors": ["Finance & Comptabilité"], "profiles": ["comptable"], "offer": "comptable"}
+  },
+  "_doc_metiers": "Codes ROME (France Travail) considérés comme adaptés à chaque métier, fixés avant tout calcul de score. Une offre du réservoir est adaptée à un CV quand son romeCode appartient à l'ensemble du métier du CV (champ offer). Les codes voisins mais non adaptés (data engineer, coffreur, employé de rayon, assistant commercial, chauffeur-livreur, expert-comptable…) sont volontairement exclus.",
+  "metiers": {
+    "data_analyst": {"rome": ["M1419"]},
+    "developpeur_web": {"rome": ["M1855"]},
+    "infirmier": {"rome": ["J1506", "J1502", "J1510"]},
+    "aide_soignant": {"rome": ["J1501"]},
+    "macon": {"rome": ["F1703", "F1707", "F1713"]},
+    "conseiller_vente": {"rome": ["D1106", "D1214"]},
+    "cuisinier": {"rome": ["G1609", "G1601", "G1602"]},
+    "assistant_administratif": {"rome": ["M1607"]},
+    "preparateur_commandes": {"rome": ["N1103", "N1113", "N1110"]},
+    "comptable": {"rome": ["M1203", "M1206", "M1213"]}
+  }
+}

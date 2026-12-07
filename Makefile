@@ -1,4 +1,4 @@
-.PHONY: install install-dev run dev test lint format clean update-lexicons install-ocr benchmark benchmark-sectoriel
+.PHONY: install install-dev run dev test lint format clean update-lexicons install-ocr benchmark benchmark-sectoriel fixtures
 
 VENV := .venv
 PYTHON := $(VENV)/bin/python
@@ -36,11 +36,15 @@ install-ocr: install
 	sudo apt-get install -y tesseract-ocr tesseract-ocr-fra poppler-utils
 	$(PIP) install pytesseract pdf2image Pillow
 
-benchmark: install-dev
+# Rebuild the git-ignored benchmark corpus (tests/fixtures/sample_cvs/) if incomplete
+fixtures: install-dev
+	$(PYTHON) tests/fixtures/ensure_corpus.py
+
+benchmark: fixtures
 	$(PYTHON) tests/benchmark_ats.py
 	$(PYTHON) tests/benchmark_sectoriel.py
 
-benchmark-sectoriel: install-dev
+benchmark-sectoriel: fixtures
 	$(PYTHON) tests/benchmark_sectoriel.py
 
 clean:

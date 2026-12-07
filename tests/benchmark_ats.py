@@ -159,6 +159,9 @@ def print_table(rows: list[dict]) -> None:
 
 
 def main() -> None:
+    from tests.fixtures.ensure_corpus import ensure_sample_cvs
+
+    ensure_sample_cvs(SAMPLE_DIR)  # PDFs are git-ignored: rebuild what is missing
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--with-vision-llm",

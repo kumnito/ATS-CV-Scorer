@@ -1,16 +1,26 @@
-cv_name,secteur_detecte,confidence,profile_id,score_avant,score_apres,level_avant,level_apres,delta
-hf_data_data_science.pdf,Informatique & Digital,0.44,data_analyst,80,55,Solide,Correct,-25
-hf_data_database.pdf,Générique,0.29,non_detecte,45,70,À renforcer,Correct,25
-hf_engineering_civil_engineer.pdf,Énergie & Environnement,0.31,electricien_industriel,55,80,Correct,Solide,25
-hf_engineering_mechanical_engineer.pdf,Énergie & Environnement,0.31,electricien_industriel,55,65,Correct,Correct,10
-hf_non-tech_health_and_fitness.pdf,Sport,0.4,coach,35,55,À renforcer,Correct,20
-hf_non-tech_human_resources.pdf,RH & Recrutement,0.34,responsable_rh,35,65,À renforcer,Correct,30
-hf_sales_business_analyst.pdf,Banque & Assurance,0.32,gestionnaire_patrimoine,60,50,Correct,Correct,-10
-hf_sales_sales.pdf,Commerce & Distribution,0.31,conseiller_vente,65,25,Correct,À renforcer,-40
-hf_tech_devops.pdf,Informatique & Digital,0.4,devops,70,25,Correct,À renforcer,-45
-hf_tech_information_technology.pdf,Générique,0.0,non_detecte,20,15,À renforcer,À renforcer,-5
-synth_reconversion_fr.pdf,Générique,0.06,non_detecte,55,85,Correct,Solide,30
-synth_single_column_backend_engineer.pdf,Informatique & Digital,0.37,devops,85,80,Solide,Solide,-5
-synth_single_column_marketing_manager.pdf,Marketing & Communication,0.4,marketing_manager,65,90,Correct,Solide,25
-synth_two_columns_data_analyst.pdf,Informatique & Digital,0.66,data_analyst,85,80,Solide,Solide,-5
-synth_two_columns_product_manager.pdf,Informatique & Digital,0.44,product_manager,85,65,Solide,Correct,-20
+cv_name,langue,secteurs_attendus,secteur_detecte,confidence,profile_id,secteur_ok,profil_ok,score_avant,score_apres,level_avant,level_apres,delta
+hf_data_data_science.pdf,en,Informatique & Digital,Informatique & Digital,0.47,data_scientist,oui,oui,80,60,Solide,Correct,-20
+hf_data_database.pdf,en,Informatique & Digital,Générique,0.29,non_detecte,non,,45,70,À renforcer,Correct,25
+hf_engineering_civil_engineer.pdf,en,BTP & Construction,Énergie & Environnement,0.31,electricien_industriel,non,non,55,100,Correct,Solide,45
+hf_engineering_mechanical_engineer.pdf,en,Industrie & Fabrication,Énergie & Environnement,0.31,electricien_industriel,non,,55,85,Correct,Solide,30
+hf_non-tech_health_and_fitness.pdf,en,Sport,Sport,0.4,coach,oui,oui,35,70,À renforcer,Correct,35
+hf_non-tech_human_resources.pdf,en,RH & Recrutement,RH & Recrutement,0.34,responsable_rh,oui,,35,85,À renforcer,Solide,50
+hf_sales_business_analyst.pdf,en,Banque & Assurance | Finance & Comptabilité | Informatique & Digital,Informatique & Digital,0.34,data_analyst,oui,,60,50,Correct,Correct,-10
+hf_sales_sales.pdf,en,Commerce & Distribution,Commerce & Distribution,0.31,conseiller_vente,oui,,65,45,Correct,À renforcer,-20
+hf_tech_devops.pdf,en,Informatique & Digital,Informatique & Digital,0.44,devops,oui,oui,70,60,Correct,Correct,-10
+hf_tech_information_technology.pdf,en,Informatique & Digital,Générique,0.03,non_detecte,non,,20,15,À renforcer,À renforcer,-5
+synth_fr_assistant_administratif.pdf,fr,Juridique & Administratif,Juridique & Administratif,0.36,assistant_administratif,oui,oui,45,70,À renforcer,Correct,25
+synth_fr_comptable.pdf,fr,Finance & Comptabilité,Générique,0.04,non_detecte,non,non,55,85,Correct,Solide,30
+synth_fr_comptable_long.pdf,fr,Finance & Comptabilité,Générique,0.04,non_detecte,non,non,60,100,Correct,Solide,40
+synth_fr_conseiller_vente.pdf,fr,Commerce & Distribution,Commerce & Distribution,0.6,vendeur,oui,oui,55,95,Correct,Solide,40
+synth_fr_cuisinier.pdf,fr,Hôtellerie & Restauration,Hôtellerie & Restauration,0.4,chef_partie,oui,oui,45,65,À renforcer,Correct,20
+synth_fr_data_analyst.pdf,fr,Informatique & Digital,Informatique & Digital,0.54,data_analyst,oui,oui,75,85,Solide,Solide,10
+synth_fr_infirmier.pdf,fr,Santé & Social,Générique,0.04,non_detecte,non,non,45,85,À renforcer,Solide,40
+synth_fr_infirmier_long.pdf,fr,Santé & Social,Générique,0.0,non_detecte,non,non,60,100,Correct,Solide,40
+synth_fr_macon.pdf,fr,BTP & Construction,BTP & Construction,0.43,macon,oui,oui,35,80,À renforcer,Solide,45
+synth_fr_preparateur_commandes.pdf,fr,Transport & Logistique,Transport & Logistique,0.4,preparateur_commandes,oui,oui,55,85,Correct,Solide,30
+synth_reconversion_fr.pdf,fr,Informatique & Digital,Générique,0.04,non_detecte,non,non,55,85,Correct,Solide,30
+synth_single_column_backend_engineer.pdf,en,Informatique & Digital,Informatique & Digital,0.38,devops,oui,oui,85,100,Solide,Solide,15
+synth_single_column_marketing_manager.pdf,en,Marketing & Communication,Marketing & Communication,0.4,marketing_manager,oui,oui,65,100,Correct,Solide,35
+synth_two_columns_data_analyst.pdf,en,Informatique & Digital,Informatique & Digital,0.55,data_analyst,oui,oui,85,100,Solide,Solide,15
+synth_two_columns_product_manager.pdf,en,Informatique & Digital | Marketing & Communication,Informatique & Digital,0.42,product_manager,oui,oui,85,85,Solide,Solide,0

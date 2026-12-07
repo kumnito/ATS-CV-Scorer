@@ -18,3 +18,4 @@ uploads/
 tests/fixtures/benchmark_report.csv
 # Généré au démarrage par init_lexicons() si absent (make update-lexicons pour forcer la mise à jour)
 lexicons_embeddings.npy
+benchmarks/private/

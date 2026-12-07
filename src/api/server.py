@@ -103,13 +103,15 @@ async def score_cv(
         if include_feedback and settings.anthropic_api_key:
             feedback_svc = ClaudeFeedback()
             try:
-                scoring_result.feedback = feedback_svc.generate_feedback(
+                feedback = feedback_svc.generate_result(
                     parsed_cv,
                     job_description,
                     scoring_result,
                     sector_result=sector_result,
                     criteria_results=quality_report.criteria_results,
                 )
+                scoring_result.feedback = feedback.markdown
+                scoring_result.feedback_report = feedback.report
             except ClaudeBudgetExceeded as exc:
                 raise HTTPException(status_code=429, detail=str(exc)) from exc
             except ClaudeServiceError as exc:

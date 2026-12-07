@@ -185,7 +185,7 @@ def _encode_chunked(
 def _build_result(
     parsed_cv: NormalizedCV, job_description: str, semantic: float, company: str = ""
 ) -> ScoringResult:
-    jd_keywords = _extract_jd_keywords(job_description, company)
+    jd_keywords = extract_jd_keywords(job_description, company)
     cv_folded = _fold(parsed_cv.raw_text)
     found = [_contains_word(cv_folded, kw) for kw in jd_keywords]
     keyword = sum(found) / len(jd_keywords) if jd_keywords else 0.5
@@ -233,8 +233,11 @@ def _structure_score(parsed_cv: NormalizedCV) -> float:
     return min(1.0, score)
 
 
-def _extract_jd_keywords(jd_text: str, company: str = "") -> list[str]:
+def extract_jd_keywords(jd_text: str, company: str = "") -> list[str]:
     """Most frequent content words of an offer (FR/EN), company name excluded.
+
+    Public: the AI feedback (lot 4c) checks its suggestions against the very
+    keywords this score counts.
 
     Words are counted on their folded form, so "Développeur" and "developpeur"
     are one keyword; the most frequent spelling (accents kept) is returned.
@@ -255,3 +258,8 @@ def _extract_jd_keywords(jd_text: str, company: str = "") -> list[str]:
     return [
         spellings[f].most_common(1)[0][0] for f, _ in counts.most_common(_TOP_KEYWORDS)
     ]
+
+
+# Former private name, still imported by benchmarks/measure_scoring.py, which
+# can run against older worktrees (--src-root) where only this name exists.
+_extract_jd_keywords = extract_jd_keywords

@@ -9,6 +9,8 @@ Sections are grouped by origin:
   training — education, certifications: what the candidate learned
   listed   — skills, languages: what the candidate lists
   profile  — header, summary: what the candidate claims about themselves
+  planned  — any line that explicitly says it is not done ("non codée",
+             "prévu", "not yet"): never counts as practice (lot 4c)
   other    — interests, contact, unknown: never counts as practice
 """
 
@@ -26,7 +28,7 @@ from spacy.lang.fr.stop_words import STOP_WORDS as FR_STOP_WORDS
 from src.core.schemas import CVLine, NormalizedCV
 from src.core.text_norm import WORD_RE, fold
 
-Origin = Literal["practice", "training", "listed", "profile", "other"]
+Origin = Literal["practice", "training", "listed", "profile", "planned", "other"]
 
 SECTION_ORIGIN: dict[str, Origin] = {
     "experience": "practice",
@@ -40,11 +42,17 @@ SECTION_ORIGIN: dict[str, Origin] = {
 }
 
 # Strongest evidence first: a term found in practice and in training is practiced.
-ORIGIN_RANK: tuple[Origin, ...] = ("practice", "training", "listed", "profile", "other")
+ORIGIN_RANK: tuple[Origin, ...] = ("practice", "training", "listed", "profile", "planned", "other")
 
 
 def origin_of(section: str) -> Origin:
+    """Origin of a section: where a rewrite anchored there will be displayed."""
     return SECTION_ORIGIN.get(section, "other")
+
+
+def line_origin(line: CVLine) -> Origin:
+    """Origin of the evidence a line gives: a planned line proves nothing done."""
+    return "planned" if line.status == "planned" else origin_of(line.section)
 
 
 def section_lines_from_structured(cv: NormalizedCV) -> list[CVLine]:
@@ -227,7 +235,15 @@ class CVEvidence:
         return [i for i, keys in self.keys_by_line.items() if t.matches(keys)]
 
     def origins(self, t: Term) -> set[Origin]:
-        return {origin_of(self.lines[i].section) for i in self.lines_with(t)}
+        return {line_origin(self.lines[i]) for i in self.lines_with(t)}
+
+    def is_planned(self, line_id: str) -> bool:
+        return self.lines[line_id].status == "planned"
+
+    def phrase_lines(self, phrase: str) -> list[str]:
+        """Lines holding every content word of a phrase ("machine learning")."""
+        words = terms(phrase) or [term(phrase)]
+        return [i for i, keys in self.keys_by_line.items() if all(w.matches(keys) for w in words)]
 
     def in_lines(self, t: Term, line_ids: list[str]) -> bool:
         return any(t.matches(self.keys_by_line.get(i, set())) for i in line_ids)
@@ -254,8 +270,8 @@ class KeywordEvidence(BaseModel):
 def keyword_evidence(keywords: list[str], evidence: CVEvidence) -> list[KeywordEvidence]:
     out: list[KeywordEvidence] = []
     for kw in keywords:
-        ids = evidence.lines_with(term(kw))
-        origins = {origin_of(evidence.lines[i].section) for i in ids}
+        ids = evidence.lines_with(term(kw)) if len(kw.split()) == 1 else evidence.phrase_lines(kw)
+        origins = {line_origin(evidence.lines[i]) for i in ids}
         status = next((o for o in ORIGIN_RANK if o in origins), "absent")
         sections = sorted({evidence.lines[i].section for i in ids})
         out.append(KeywordEvidence(keyword=kw, status=status, sections=sections, line_ids=ids[:2]))

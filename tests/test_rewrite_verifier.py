@@ -24,7 +24,7 @@ from src.services.rewrite_verifier import (
     verify_rewrite,
     verify_strength,
 )
-from src.services.semantic_scorer import _extract_jd_keywords
+from src.services.semantic_scorer import extract_jd_keywords
 
 FIXTURES = Path(__file__).parent / "fixtures"
 C = ViolationCode
@@ -38,7 +38,7 @@ def evidence() -> CVEvidence:
 
 @pytest.fixture(scope="module")
 def jd_keywords() -> list[str]:
-    return _extract_jd_keywords((FIXTURES / "ai_engineer_genai_offer.txt").read_text(encoding="utf-8"))
+    return extract_jd_keywords((FIXTURES / "ai_engineer_genai_offer.txt").read_text(encoding="utf-8"))
 
 
 def _line_id(evidence: CVEvidence, fragment: str) -> str:
@@ -142,6 +142,14 @@ BLOCKED = [
         {C.NEW_TERM: {"fiabilite", "focus", "impact"}},
         id="7-accroche-fiabilite-terrain",
     ),
+    # Lot 4c: "Génération" is in the CV, but on "Génération des réponses non
+    # codée à ce stade" — a planned line, never practice.
+    pytest.param(
+        ["bge-m3", "Passerelle LiteLLM"],
+        "Recherche sémantique avec embeddings bge-m3 et génération des réponses via LiteLLM",
+        {C.PLANNED_AS_DONE: {"generation", "reponses"}},
+        id="8-generation-non-codee",
+    ),
 ]
 
 
@@ -184,6 +192,81 @@ PASSING = [
 def test_faithful_rewrite_passes(evidence, jd_keywords, fragments, after):
     violations = verify_rewrite(_rewrite(evidence, fragments, after), evidence, jd_keywords)
     assert violations == [], [v.describe() for v in violations]
+
+
+def test_live_feedback_rag_suggestion_is_blocked(evidence, jd_keywords):
+    """tests/fixtures/feedback_live_ai_engineer_genai.md, priority advice, once anchored."""
+    rw = _rewrite(evidence, ["bge-m3"], "Pipeline RAG : recherche sémantique avec embeddings bge-m3 + génération "
+                  "via passerelle LiteLLM multi-modèles")
+    got = _by_code(verify_rewrite(rw, evidence, jd_keywords))
+    assert {"rag"} <= got[C.JD_KEYWORD_ABSENT]
+    assert got[C.PLANNED_AS_DONE] == {"generation"}
+
+
+# ── Planned lines (lot 4c) ───────────────────────────────────────────────────
+
+
+def test_fixture_generation_line_is_planned(evidence):
+    assert evidence.lines[_line_id(evidence, "non codée")].status == "planned"
+    assert {evidence.lines[i].status for i in evidence.lines if "non codée" not in evidence.lines[i].text} == {"done"}
+
+
+def test_rewriting_a_planned_line_as_done_is_blocked(evidence, jd_keywords):
+    rw = _rewrite(evidence, ["non codée"], "Génération des réponses via LiteLLM")
+    assert _by_code(verify_rewrite(rw, evidence, jd_keywords)) == {C.PLANNED_AS_DONE: {"generation", "reponses"}}
+
+
+def test_rewrite_that_keeps_the_line_planned_passes_planned_rule(evidence, jd_keywords):
+    rw = _rewrite(evidence, ["non codée"], "Génération des réponses non codée à ce stade, via LiteLLM")
+    assert verify_rewrite(rw, evidence, jd_keywords) == []
+
+
+def test_strength_on_planned_term_is_blocked(evidence, jd_keywords):
+    ids = (_line_id(evidence, "bge-m3"), _line_id(evidence, "non codée"))
+    got = _by_code(verify_strength("Génération des réponses par LLM", ids, evidence, jd_keywords))
+    assert got[C.PLANNED_AS_DONE] == {"generation", "reponses"}
+
+
+def _cv_line(text: str) -> CVLine:
+    return CVLine(id="L01", text=text, section="experience", entry=0)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Génération des réponses non codée à ce stade",
+        "Module de reporting non codé",
+        "Déploiement pas encore réalisé",
+        "Application en cours de développement",
+        "Refonte en cours de réalisation",
+        "Migration Kubernetes prévue en 2025",
+        "Tableau de bord à venir",
+        "Dashboard not yet deployed",
+        "Planned: Kubernetes migration",
+        "Mobile app (work in progress)",
+        "Evaluation harness in progress",
+    ],
+)
+def test_planned_phrasings(text):
+    assert _cv_line(text).status == "planned"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Tests de non-régression automatisés",
+        "Formation pas à pas des nouveaux arrivants",
+        "Gestion des imprévus de production",
+        "Non conformités traitées en 48 h",
+    ],
+)
+def test_not_planned(text):
+    assert _cv_line(text).status == "done"
+
+
+def test_non_regression_terms_count_as_practice():
+    ev = CVEvidence.from_lines([_cv_line("Tests de non-régression automatisés")])
+    assert ev.origins(term("régression")) == {"practice"}
 
 
 # ── Individual rules ─────────────────────────────────────────────────────────
@@ -240,6 +323,11 @@ def test_self_certification_in_after_is_flagged(evidence, jd_keywords):
         "Proposition sans invention.",
         "Rien n'est inventé.",
         "Formulation conforme au CV",
+        # Lot 4c (feedback_live_ai_engineer_genai.md)
+        "Ce seul changement fait apparaître le mot-clé — sans rien inventer.",
+        "Reformule sans inventer.",
+        "sans jamais inventer",
+        "Without making anything up.",
     ],
 )
 def test_self_certification_detected(text):
@@ -249,7 +337,7 @@ def test_self_certification_detected(text):
 @pytest.mark.parametrize(
     "text",
     ["Gestion des inventaires", "Programme de fidélité client", "Vérifié les livraisons",
-     "Fidélisation de la clientèle"],
+     "Fidélisation de la clientèle", "Inventer de nouveaux formats d'atelier", "Sans inventaire préalable"],
 )
 def test_cv_vocabulary_is_not_self_certification(text):
     assert find_self_certification(text) == []

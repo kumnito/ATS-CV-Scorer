@@ -133,7 +133,7 @@ def test_score_returns_503_when_claude_feedback_fails():
     mock_quality = MagicMock()
     mock_quality.criteria_results = []
     failing = MagicMock()
-    failing.generate_feedback.side_effect = ClaudeServiceError("Le service IA est surchargé.")
+    failing.generate_result.side_effect = ClaudeServiceError("Le service IA est surchargé.")
 
     with (
         patch("src.api.server._sector_detector.detect", return_value=_fake_sector_result()),
@@ -150,3 +150,48 @@ def test_score_returns_503_when_claude_feedback_fails():
 
     assert response.status_code == 503
     assert response.json()["detail"] == "Le service IA est surchargé."
+
+
+def test_score_feedback_stays_text_and_adds_structured_report():
+    """Lot 4c: `feedback` is still the markdown, `feedback_report` the verified report."""
+    from src.core.schemas import StrengthItem, VerifiedFeedbackReport
+    from src.services.claude_feedback import FeedbackResult, FeedbackStats
+
+    client = TestClient(app)
+    mock_quality = MagicMock()
+    mock_quality.criteria_results = []
+    report = VerifiedFeedbackReport(
+        points_forts=[StrengthItem(texte="Projet de scoring", lignes=["L05"])], suggestions_retirees=1
+    )
+    service = MagicMock()
+    service.generate_result.return_value = FeedbackResult(
+        report=report, markdown="### ✅ 1. POINTS FORTS", stats=FeedbackStats()
+    )
+
+    with (
+        patch("src.api.server._sector_detector.detect", return_value=_fake_sector_result()),
+        patch("src.api.server._cv_quality_scorer.score", return_value=mock_quality),
+        patch("src.api.server.settings.anthropic_api_key", "sk-test"),
+        patch("src.api.server.ClaudeFeedback", return_value=service),
+    ):
+        with open(FIXTURE_PDF, "rb") as fh:
+            response = client.post(
+                "/score",
+                files={"cv_file": ("cv.pdf", fh, "application/pdf")},
+                data={"job_description": "Machine learning engineer role", "include_feedback": "true"},
+            )
+
+    assert response.status_code == 200
+    scoring = response.json()["scoring_result"]
+    assert scoring["feedback"] == "### ✅ 1. POINTS FORTS"
+    assert scoring["feedback_report"]["points_forts"][0]["lignes"] == ["L05"]
+    assert scoring["feedback_report"]["suggestions_retirees"] == 1
+
+
+def test_score_without_feedback_has_no_report():
+    from src.core.schemas import ScoreBreakdown, ScoringResult
+
+    result = ScoringResult(
+        overall_score=40, breakdown=ScoreBreakdown(semantic_similarity=40, keyword_match=40, structure_completeness=0)
+    )
+    assert result.feedback is None and result.feedback_report is None

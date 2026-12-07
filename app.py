@@ -1275,6 +1275,19 @@ _ANALYZE_LOADING_MD = (
     "⏳ **Analyse en cours…** Claude examine cette offre au regard de votre "
     "profil — merci de patienter quelques secondes."
 )
+# Messages d'étape du feedback vérifié (lot 4c) : une régénération ajoute
+# 5 à 10 s aux ~12 s du premier appel.
+_ANALYZE_STAGE_MD = {
+    "drafting": _ANALYZE_LOADING_MD,
+    "verifying": (
+        "🔍 **Vérification des suggestions…** Chaque reformulation est confrontée "
+        "au texte de votre CV, ligne par ligne."
+    ),
+    "regenerating": (
+        "🔍 **Vérification des suggestions…** Certaines reprenaient des éléments "
+        "absents de votre CV : Claude les corrige — encore quelques secondes."
+    ),
+}
 
 
 def _make_analyze_handler(index: int):
@@ -1291,15 +1304,21 @@ def _make_analyze_handler(index: int):
 
         match = matches[index]
         criteria = quality_report.criteria_results if quality_report else None
+        feedback = ""
         try:
             cf = ClaudeFeedback()
-            feedback = cf.generate_feedback(
+            for progress in cf.iter_feedback(
                 parsed_cv,
                 match.job.description,
                 match.scoring_result,
                 sector_result=sector_result,
                 criteria_results=criteria,
-            )
+                company=match.job.company,
+            ):
+                if progress.result is not None:
+                    feedback = progress.result.markdown
+                elif progress.stage != "drafting":
+                    yield gr.update(value=_ANALYZE_STAGE_MD[progress.stage], visible=True), feedback_calls
             feedback_calls += 1
         except ValueError:
             feedback = (

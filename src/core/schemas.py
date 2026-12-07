@@ -1,5 +1,8 @@
-from typing import Optional
-from pydantic import BaseModel, Field
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, Field, model_validator
+
+from src.core.text_norm import is_planned
 
 
 # ---------------------------------------------------------------------------
@@ -76,6 +79,17 @@ class CVLine(BaseModel):
     text: str
     section: str                  # experience | projects | education | ... | unknown
     entry: Optional[int] = None   # block index within the section (job, project, degree)
+    # "planned" when the line explicitly says it is not done ("non codée",
+    # "prévu", "not yet"…): its terms never count as practice (lot 4c).
+    # Derived from the text unless given.
+    status: Literal["done", "planned"] = "done"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_status(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "status" not in data:
+            data = {**data, "status": "planned" if is_planned(str(data.get("text", ""))) else "done"}
+        return data
 
 
 class NormalizedCV(BaseModel):
@@ -178,12 +192,67 @@ class ScoreBreakdown(BaseModel):
     structure_completeness: float
 
 
+# ---------------------------------------------------------------------------
+# Structured AI feedback (lot 4c) — schema imposed on Claude's output
+# ---------------------------------------------------------------------------
+# Field names stay in French: they are part of the prompt Claude reads. JSON
+# schema limits (min/max length, item counts) are not enforced by the API:
+# item counts are checked in claude_feedback.py.
+
+
+class StrengthItem(BaseModel):
+    texte: str = Field(description="Point fort, une phrase.")
+    lignes: list[str] = Field(description="Identifiants des lignes du CV qui le prouvent (L..), au moins un.")
+
+
+class RewriteItem(BaseModel):
+    lignes: list[str] = Field(description="Identifiants des lignes du CV réécrites (L..).")
+    avant: str = Field(description="Texte exact de ces lignes.")
+    apres: str = Field(description="Nouvelle version, avec les seuls mots de ces lignes, du même poste ou projet, et des mots de liaison.")
+
+
+class ImprovementItem(BaseModel):
+    type: Literal["reformulation", "hors_cv", "structure"]
+    constat: str = Field(description="Ce qui manque ou peut être mieux présenté, une ou deux phrases.")
+    reformulation: Optional[RewriteItem] = Field(default=None, description="Obligatoire si type = reformulation.")
+    action: Optional[str] = Field(
+        default=None,
+        description="Si type = hors_cv : ce que le candidat doit acquérir ou réaliser. Jamais du texte à copier dans le CV.",
+    )
+
+
+class PriorityAdvice(BaseModel):
+    constat: str
+    reformulation: RewriteItem
+
+
+class FeedbackReport(BaseModel):
+    points_forts: list[StrengthItem]
+    points_a_ameliorer: list[ImprovementItem]
+    conseil_prioritaire: PriorityAdvice
+
+
+class VerifiedFeedbackReport(BaseModel):
+    """What is displayed: the report once the verifier removed what failed.
+
+    Every rewrite left in it passed the verifier. The priority advice can be
+    missing when none of the suggestions could be verified.
+    """
+
+    points_forts: list[StrengthItem] = Field(default_factory=list)
+    points_a_ameliorer: list[ImprovementItem] = Field(default_factory=list)
+    conseil_prioritaire: Optional[PriorityAdvice] = None
+    suggestions_retirees: int = 0
+    regeneration: bool = False
+
+
 class ScoringResult(BaseModel):
     overall_score: float
     breakdown: ScoreBreakdown
     matched_keywords: list[str] = Field(default_factory=list)
     missing_keywords: list[str] = Field(default_factory=list)
     feedback: Optional[str] = None
+    feedback_report: Optional[VerifiedFeedbackReport] = None
 
 
 class ATSResponse(BaseModel):

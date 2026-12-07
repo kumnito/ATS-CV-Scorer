@@ -12,11 +12,14 @@ from src.core.schemas import (
     CVExperience,
     CVHeader,
     CVProject,
+    CVLine,
     CVSkills,
     NormalizedCV,
 )
 from src.services.cv_evidence import (
+    CVEvidence,
     get_section_lines,
+    keyword_evidence,
     origin_of,
     section_lines_from_structured,
 )
@@ -300,3 +303,36 @@ def test_vision_extract_sets_section_lines():
     assert ("education", "Docker, MLflow") in by_section
     assert ("projects", "FAQ RAG") in by_section
     assert cv.projects[0].description == "FAQ RAG"
+
+
+# ── Lot 4c: planned lines and multi-word keywords ────────────────────────────
+
+
+def test_planned_line_origin_is_never_practice():
+    from src.services.cv_evidence import line_origin
+
+    done = CVLine(id="L01", text="Pipeline d'ingestion en production", section="projects", entry=0)
+    planned = CVLine(id="L02", text="Génération des réponses non codée", section="projects", entry=0)
+    assert line_origin(done) == "practice"
+    assert line_origin(planned) == "planned"
+    ev = CVEvidence.from_lines([done, planned])
+    status = {k.keyword: k.status for k in keyword_evidence(["génération", "production"], ev)}
+    assert status == {"génération": "planned", "production": "practice"}
+
+
+def test_planned_status_kept_when_given():
+    line = CVLine(id="L01", text="Pipeline livré", section="projects", status="planned")
+    assert line.status == "planned"
+    assert CVLine.model_validate(line.model_dump()).status == "planned"
+
+
+def test_multi_word_keyword_needs_all_words_on_one_line():
+    ev = CVEvidence.from_lines(
+        [
+            CVLine(id="L01", text="Machine learning appliqué au churn", section="projects", entry=0),
+            CVLine(id="L02", text="Deep learning", section="education", entry=0),
+        ]
+    )
+    status = {k.keyword: (k.status, k.line_ids) for k in keyword_evidence(["machine learning", "deep machine"], ev)}
+    assert status["machine learning"] == ("practice", ["L01"])
+    assert status["deep machine"] == ("absent", [])

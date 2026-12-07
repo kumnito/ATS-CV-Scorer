@@ -15,6 +15,8 @@ rejected when its "after" text:
                         another job or project;
   ANCHOR_MISMATCH       cites line ids that do not exist, or a "before" text
                         that is not the text of those lines;
+  PLANNED_AS_DONE       presents as done a term the CV only shows on a line
+                        that says it is not done yet ("non codée", "prévu");
   SELF_CERTIFICATION    calls itself faithful / verified / invention-free.
 
 Free text (findings, actions) is checked for SELF_CERTIFICATION and for
@@ -32,7 +34,7 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
-from src.core.text_norm import fold
+from src.core.text_norm import fold, is_planned
 from src.services.cv_evidence import CVEvidence, Term, numbers, origin_of, term, terms
 
 
@@ -43,6 +45,7 @@ class ViolationCode(StrEnum):
     NEW_NUMBER = "NEW_NUMBER"
     TRAINING_AS_PRACTICE = "TRAINING_AS_PRACTICE"
     CROSS_ENTRY = "CROSS_ENTRY"
+    PLANNED_AS_DONE = "PLANNED_AS_DONE"
     SELF_CERTIFICATION = "SELF_CERTIFICATION"
     QUOTED_REWRITE = "QUOTED_REWRITE"
     STRENGTH_UNSUPPORTED = "STRENGTH_UNSUPPORTED"
@@ -58,6 +61,9 @@ _MESSAGES = {
         "présentés comme pratiqués"
     ),
     ViolationCode.CROSS_ENTRY: "termes venant d'un autre poste ou projet",
+    ViolationCode.PLANNED_AS_DONE: (
+        "termes que le CV présente comme prévus ou non réalisés, présentés comme réalisés"
+    ),
     ViolationCode.SELF_CERTIFICATION: "auto-qualification de la suggestion (fidèle, vérifiée…)",
     ViolationCode.QUOTED_REWRITE: "texte cité contenant des termes absents du CV",
     ViolationCode.STRENGTH_UNSUPPORTED: "mots-clés non présents dans les lignes citées",
@@ -105,10 +111,12 @@ _SELF_CERT_RE = re.compile(
     r"(?:\w+\s+){0,2}?(?:fideles?|verifiees?|exactes?)\b"
     r"|\bfideles?\s+(?:au|a votre|a ton)\s+cv\b"
     r"|\b(?:sans|zero|aucune|0)\s+(?:aucune\s+)?invention\b"
+    r"|\bsans\s+(?:rien\s+|jamais\s+)?(?:y\s+)?inventer\b"
     r"|\bn'?\s*invente\s+rien\b|\brien\s+(?:n'est\s+|d')?invente\b"
     r"|\bconforme\s+(?:au|a votre|a ton)\s+cv\b"
     r"|\b100\s*%\s*(?:fidele|exact|vrai)"
     r"|\bfaithful\b|\bno\s+fabrication\b|\bwithout\s+(?:inventing|fabricat)"
+    r"|\bwithout\s+making\s+(?:anything|things)\s+up\b|\bnothing\s+(?:is\s+)?invented\b"
 )
 _QUOTE_RE = re.compile(r"«\s*([^»]+?)\s*»|“([^”]+)”|\"([^\"]+)\"")
 _PARENS_RE = re.compile(r"\s*\([^()]*\)")
@@ -216,19 +224,41 @@ def verify_rewrite(rw: Rewrite, evidence: CVEvidence, jd_keywords: list[str]) ->
 
     if anchors:
         target = _target_origin(anchors, evidence)
-        training, cross = [], []
+        # A planned line of the entry ("Génération des réponses non codée")
+        # does not make its terms practiced: only done lines vouch for them.
+        done_entry = [i for i in entry if not evidence.is_planned(i)]
+        after_planned = is_planned(rw.after)
+        training, cross, planned = [], [], []
         for t in new:
             if fold(t.surface) in flagged:
                 continue
             origins = evidence.origins(t)
-            if target == "practice" and not evidence.in_lines(t, entry):
-                (cross if "practice" in origins else training).append(t.surface)
+            if target == "practice" and not evidence.in_lines(t, done_entry):
+                if "practice" in origins:
+                    cross.append(t.surface)
+                elif "planned" in origins and not after_planned:
+                    planned.append(t.surface)
+                else:
+                    training.append(t.surface)
             elif target == "profile" and not origins & {"practice", "profile"}:
-                training.append(t.surface)
+                (planned if "planned" in origins and not after_planned else training).append(t.surface)
+        # Rewriting a planned line itself: dropping "non codée" makes it a claim.
+        planned_anchors = [i for i in anchors if evidence.is_planned(i)]
+        if planned_anchors and not after_planned:
+            for t in after_terms:
+                if (
+                    fold(t.surface) not in flagged
+                    and fold(t.surface) not in NEUTRAL_WORDS
+                    and evidence.in_lines(t, planned_anchors)
+                    and "practice" not in evidence.origins(t)
+                ):
+                    planned.append(t.surface)
         if training:
             violations.append(Violation(ViolationCode.TRAINING_AS_PRACTICE, _dedupe(training)))
         if cross:
             violations.append(Violation(ViolationCode.CROSS_ENTRY, _dedupe(cross)))
+        if planned:
+            violations.append(Violation(ViolationCode.PLANNED_AS_DONE, _dedupe(planned)))
 
     certs = find_self_certification(rw.after)
     if certs:
@@ -281,6 +311,14 @@ def verify_strength(
             unsupported.append(kw)
     if unsupported:
         violations.append(Violation(ViolationCode.STRENGTH_UNSUPPORTED, _dedupe(unsupported)))
+
+    if not is_planned(text):
+        planned = [
+            t.surface for t in text_terms
+            if fold(t.surface) not in NEUTRAL_WORDS and evidence.origins(t) == {"planned"}
+        ]
+        if planned:
+            violations.append(Violation(ViolationCode.PLANNED_AS_DONE, _dedupe(planned)))
 
     certs = find_self_certification(text)
     if certs:

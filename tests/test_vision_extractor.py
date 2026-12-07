@@ -4,7 +4,7 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import anthropic
-import httpx
+import httpx2
 import pytest
 
 from src.services.vision_extractor import VisionExtractionError, VisionExtractor
@@ -89,8 +89,8 @@ def test_vision_extractor_uses_configured_timeout():
 
 def test_vision_raises_extraction_error_on_rate_limit():
     extractor = VisionExtractor()
-    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    response = httpx.Response(429, request=request)
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx2.Response(429, request=request)
     rate_limit_error = anthropic.RateLimitError("rate limited", response=response, body=None)
 
     mock_client = MagicMock()
@@ -108,7 +108,7 @@ def test_vision_raises_extraction_error_on_rate_limit():
 
 def test_vision_raises_extraction_error_on_connection_error():
     extractor = VisionExtractor()
-    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
     connection_error = anthropic.APIConnectionError(request=request)
 
     mock_client = MagicMock()
@@ -126,8 +126,8 @@ def test_vision_raises_extraction_error_on_connection_error():
 
 def test_vision_raises_extraction_error_on_api_status_error():
     extractor = VisionExtractor()
-    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    response = httpx.Response(500, request=request)
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx2.Response(500, request=request)
     status_error = anthropic.APIStatusError("server error", response=response, body=None)
 
     mock_client = MagicMock()

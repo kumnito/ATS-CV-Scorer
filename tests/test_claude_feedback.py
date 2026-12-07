@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import anthropic
-import httpx
+import httpx2
 import pytest
 
 from src.core.budget_guard import BudgetGuard
@@ -284,8 +284,8 @@ class TestClaudeFeedbackBudget:
         assert _isolated_budget_guard.get_remaining() == 0
 
     def test_generate_feedback_raises_service_error_on_rate_limit(self, _isolated_budget_guard):
-        request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-        response = httpx.Response(429, request=request)
+        request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+        response = httpx2.Response(429, request=request)
         rate_limit_error = anthropic.RateLimitError("rate limited", response=response, body=None)
 
         with patch(
@@ -304,7 +304,7 @@ class TestClaudeFeedbackBudget:
         assert _isolated_budget_guard.get_remaining() == _isolated_budget_guard.limit
 
     def test_generate_feedback_raises_service_error_on_connection_error(self, _isolated_budget_guard):
-        request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+        request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
         connection_error = anthropic.APIConnectionError(request=request)
 
         with patch(
@@ -323,8 +323,8 @@ class TestClaudeFeedbackBudget:
         assert _isolated_budget_guard.get_remaining() == _isolated_budget_guard.limit
 
     def test_generate_feedback_raises_service_error_on_api_status_error(self, _isolated_budget_guard):
-        request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-        response = httpx.Response(500, request=request)
+        request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+        response = httpx2.Response(500, request=request)
         status_error = anthropic.APIStatusError("server error", response=response, body=None)
 
         with patch(

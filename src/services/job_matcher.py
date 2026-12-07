@@ -179,7 +179,10 @@ def find_matching_jobs(
     if cv_embedding is None:
         cv_embedding = scorer.encode_cv(parsed_cv.raw_text)
     scoring_results = scorer.score_many(
-        parsed_cv, [listing.description for listing in all_listings], cv_embedding=cv_embedding
+        parsed_cv,
+        [listing.description for listing in all_listings],
+        cv_embedding=cv_embedding,
+        company_names=[listing.company for listing in all_listings],
     )
     scored = [
         RankedJobMatch(job=listing, scoring_result=result)

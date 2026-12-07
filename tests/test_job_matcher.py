@@ -41,7 +41,7 @@ class _FakeScorer:
         score = 90.0 if "build" in description.lower() else 30.0
         return ScoringResult(overall_score=score, breakdown=_BREAKDOWN)
 
-    def score_many(self, parsed_cv, descriptions, cv_embedding=None):
+    def score_many(self, parsed_cv, descriptions, cv_embedding=None, company_names=None):
         return [self.score(parsed_cv, d) for d in descriptions]
 
 
@@ -52,7 +52,7 @@ class _LowScorer:
     def score(self, parsed_cv, description, cv_embedding=None):
         return ScoringResult(overall_score=10.0, breakdown=_BREAKDOWN)
 
-    def score_many(self, parsed_cv, descriptions, cv_embedding=None):
+    def score_many(self, parsed_cv, descriptions, cv_embedding=None, company_names=None):
         return [self.score(parsed_cv, d) for d in descriptions]
 
 

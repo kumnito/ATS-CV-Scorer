@@ -1,65 +1,64 @@
 import re
+import unicodedata
 from collections import Counter
 
 import numpy as np
 from sentence_transformers import SentenceTransformer
 from sklearn.metrics.pairwise import cosine_similarity
+from spacy.lang.en.stop_words import STOP_WORDS as EN_STOP_WORDS
+from spacy.lang.fr.stop_words import STOP_WORDS as FR_STOP_WORDS
 
 from src.core.schemas import NormalizedCV, ScoreBreakdown, ScoringResult
 
-_STOP_WORDS = {
-    "the",
-    "a",
-    "an",
-    "and",
-    "or",
-    "but",
-    "in",
-    "on",
-    "at",
-    "to",
-    "for",
-    "of",
-    "with",
-    "by",
-    "from",
-    "as",
-    "is",
-    "was",
-    "are",
-    "were",
-    "be",
-    "been",
-    "being",
-    "have",
-    "has",
-    "had",
-    "do",
-    "does",
-    "did",
-    "will",
-    "would",
-    "could",
-    "should",
-    "may",
-    "might",
-    "shall",
-    "can",
-    "that",
-    "this",
-    "these",
-    "those",
-    "we",
-    "you",
-    "they",
-    "it",
-    "he",
-    "she",
-    "our",
-    "your",
-    "their",
-    "its",
-}
+# Keyword extraction (lot 3, H3). Words are compared accent- and case-folded
+# ("Développeur" == "developpeur"), so the stop lists are folded too.
+_TOP_KEYWORDS = 40
+_MIN_KEYWORD_LEN = 3
+# Unicode word, optionally joined by "." or "-" ("node.js", "aide-soignant",
+# "e-commerce"), "+" / "#" allowed inside ("c++", "c#"). Apostrophes split
+# French elisions ("d'expérience" → "d", "expérience").
+_WORD_RE = re.compile(r"[^\W\d_][\w+#]*(?:[.\-][^\W_][\w+#]*)*")
+# Job-ad boilerplate: present in almost every offer, says nothing about the job.
+# Measured on the lot-3 French set: removing it raises the keyword-score AUC
+# from 0.864 to 0.895 on the out-of-sample pool.
+_JOB_AD_STOP_WORDS = {
+    "poste", "postes", "profil", "mission", "missions", "entreprise", "societe", "candidat",
+    "candidate", "candidats", "candidature", "recrute", "recrutons", "recrutement",
+    "recherchons", "recherche", "rejoindre", "rejoignez", "offre", "contrat", "cdi", "cdd",
+    "interim", "temps", "plein", "partiel", "salaire", "remuneration", "horaires", "heures",
+    "semaine", "mois", "ans", "annee", "annees", "experience", "experiences", "souhaitee",
+    "souhaite", "exigee", "exige", "debutant", "accepte", "acceptee", "avantages", "prime",
+    "primes", "mutuelle", "sein", "agence", "groupe", "job", "role", "position", "company",
+    "team", "salary", "benefits", "years",
+}  # fmt: skip
+
+# Chunked encoding (lot 3, H1). MiniLM reads at most max_seq_length (256)
+# tokens: [CLS] + 254 content tokens + [SEP]. Longer offers are split into
+# windows of 254 tokens overlapping by half, each window is encoded, and the
+# L2-normalised mean of the window embeddings represents the whole offer:
+# offers often open on a company presentation, and the job itself used to be
+# cut off.
+# The CV keeps its first window only (_CV_MAX_CHUNKS = 1). Measured on the
+# lot-3 French set (semantic AUC, calibration / out-of-sample pool):
+#   truncation both sides       0.772 / 0.865
+#   chunk mean both sides       0.870 / 0.827   ← CV tail (education,
+#   CV first window, offer mean 0.873 / 0.869     languages…) dilutes its head
+# The full CV text still counts through the keyword score.
+_CHUNK_OVERLAP = 0.5
+_CV_MAX_CHUNKS: int | None = 1  # None = every window of the CV
+_ENCODE_BATCH_SIZE = 32
+
+
+def _fold(text: str) -> str:
+    """Casefold and strip diacritics: "Développeur" → "developpeur"."""
+    return "".join(
+        c
+        for c in unicodedata.normalize("NFKD", text.casefold())
+        if not unicodedata.combining(c)
+    )
+
+
+_STOP_WORDS = {_fold(w) for w in FR_STOP_WORDS | EN_STOP_WORDS} | _JOB_AD_STOP_WORDS
 
 _IMPORTANT_SECTIONS = {"experience", "education", "skills"}
 _NICE_SECTIONS = {"summary", "projects", "certifications"}
@@ -68,6 +67,7 @@ _NICE_SECTIONS = {"summary", "projects", "certifications"}
 class SemanticScorer:
     def __init__(self, model_name: str = "all-MiniLM-L6-v2") -> None:
         from src.core.model_registry import get_minilm
+
         self.model = (
             get_minilm()
             if model_name == "all-MiniLM-L6-v2"
@@ -76,44 +76,47 @@ class SemanticScorer:
 
     def encode_cv(self, cv_text: str) -> np.ndarray:
         """Encoder le texte du CV une seule fois, réutilisable pour plusieurs offres."""
-        return self.model.encode(
-            [_truncate_to_tokens(self.model, cv_text)], convert_to_numpy=True
-        )[0]
+        return _encode_chunked(self.model, [cv_text], max_chunks=_CV_MAX_CHUNKS)[0]
 
     def score(
         self,
         parsed_cv: NormalizedCV,
         job_description: str,
         cv_embedding: np.ndarray | None = None,
+        company_name: str = "",
     ) -> ScoringResult:
-        if cv_embedding is None:
-            cv_embedding = self.encode_cv(parsed_cv.raw_text)
-
-        jd_emb = self.model.encode(
-            [_truncate_to_tokens(self.model, job_description)], convert_to_numpy=True
-        )
-        semantic = _cosine(cv_embedding, jd_emb[0])
-        return _build_result(parsed_cv, job_description, semantic)
+        return self.score_many(
+            parsed_cv,
+            [job_description],
+            cv_embedding=cv_embedding,
+            company_names=[company_name],
+        )[0]
 
     def score_many(
         self,
         parsed_cv: NormalizedCV,
         job_descriptions: list[str],
         cv_embedding: np.ndarray | None = None,
+        company_names: list[str] | None = None,
     ) -> list[ScoringResult]:
-        """Score plusieurs offres en une seule passe d'encodage (batch)."""
+        """Score plusieurs offres en une seule passe d'encodage (batch).
+
+        company_names (optionnel, aligné sur job_descriptions) : le nom de
+        l'entreprise est exclu des mots-clés de l'offre correspondante.
+        """
         if not job_descriptions:
             return []
 
         if cv_embedding is None:
             cv_embedding = self.encode_cv(parsed_cv.raw_text)
+        companies = company_names or [""] * len(job_descriptions)
+        if len(companies) != len(job_descriptions):
+            raise ValueError("company_names must be aligned with job_descriptions")
 
-        jd_texts = [_truncate_to_tokens(self.model, jd) for jd in job_descriptions]
-        jd_embs = self.model.encode(jd_texts, convert_to_numpy=True, batch_size=32)
-
+        jd_embs = _encode_chunked(self.model, job_descriptions)
         return [
-            _build_result(parsed_cv, jd, _cosine(cv_embedding, jd_emb))
-            for jd, jd_emb in zip(job_descriptions, jd_embs)
+            _build_result(parsed_cv, jd, _cosine(cv_embedding, jd_emb), company)
+            for jd, jd_emb, company in zip(job_descriptions, jd_embs, companies)
         ]
 
 
@@ -122,27 +125,61 @@ def _cosine(cv_emb: np.ndarray, jd_emb: np.ndarray) -> float:
     return float(np.clip(score, 0.0, 1.0))
 
 
-def _truncate_to_tokens(model: SentenceTransformer, text: str) -> str:
-    """Tronquer le texte à la longueur de tokens maximale du modèle.
+def _chunk_texts(model: SentenceTransformer, text: str) -> list[str]:
+    """Split *text* into windows the model reads entirely (max_seq_length − 2 tokens).
 
-    Remplace l'ancienne troncature par caractères (`text[:512]`), qui pouvait
-    couper au milieu d'un mot et ne correspondait pas aux limites réelles du
-    tokenizer MiniLM (max_seq_length).
+    A text that fits in one window is returned as is (decoded), so short CVs and
+    offers get exactly the embedding of the former truncation path.
     """
     tokenizer = model.tokenizer
-    token_ids = tokenizer.encode(
-        text, add_special_tokens=False, truncation=True, max_length=model.max_seq_length
+    window = model.max_seq_length - 2  # room for [CLS] and [SEP]
+    stride = max(1, int(window * (1 - _CHUNK_OVERLAP)))
+    ids = tokenizer.encode(text, add_special_tokens=False, verbose=False)
+    tokens = tokenizer.convert_ids_to_tokens(ids)
+    chunks = []
+    for start in range(0, max(1, len(ids) - window + stride), stride):
+        # Start on a word boundary: a window opening on a WordPiece
+        # continuation ("##23") re-tokenizes into more tokens than it holds,
+        # and the model would silently cut the end of the chunk.
+        while 0 < start < len(ids) and tokens[start].startswith("##"):
+            start += 1
+        chunks.append(tokenizer.decode(ids[start : start + window]))
+    return chunks
+
+
+def _encode_chunked(
+    model: SentenceTransformer, texts: list[str], max_chunks: int | None = None
+) -> np.ndarray:
+    """One L2-normalised embedding per text: mean of its (first *max_chunks*) chunks.
+
+    All chunks of all texts go through a single batched encode() call.
+    """
+    chunks = [_chunk_texts(model, t)[:max_chunks] for t in texts]
+    flat = [c for cs in chunks for c in cs]
+    embs = model.encode(
+        flat,
+        convert_to_numpy=True,
+        normalize_embeddings=True,
+        batch_size=_ENCODE_BATCH_SIZE,
     )
-    return tokenizer.decode(token_ids)
+    out, i = [], 0
+    for cs in chunks:
+        mean = embs[i : i + len(cs)].mean(axis=0)
+        out.append(mean / (np.linalg.norm(mean) or 1.0))
+        i += len(cs)
+    return np.vstack(out)
 
 
-def _build_result(parsed_cv: NormalizedCV, job_description: str, semantic: float) -> ScoringResult:
-    jd_keywords = _extract_jd_keywords(job_description)
-    keyword = _keyword_match_score(parsed_cv.raw_text, jd_keywords)
+def _build_result(
+    parsed_cv: NormalizedCV, job_description: str, semantic: float, company: str = ""
+) -> ScoringResult:
+    jd_keywords = _extract_jd_keywords(job_description, company)
+    cv_folded = _fold(parsed_cv.raw_text)
+    found = [_contains_word(cv_folded, kw) for kw in jd_keywords]
+    keyword = sum(found) / len(jd_keywords) if jd_keywords else 0.5
     structure = _structure_score(parsed_cv)
 
     overall = round(semantic * 35 + keyword * 40 + structure * 25, 1)
-    cv_lower = parsed_cv.raw_text.lower()
 
     return ScoringResult(
         overall_score=overall,
@@ -151,17 +188,16 @@ def _build_result(parsed_cv: NormalizedCV, job_description: str, semantic: float
             keyword_match=round(keyword * 100, 1),
             structure_completeness=round(structure * 100, 1),
         ),
-        matched_keywords=[kw for kw in jd_keywords if kw.lower() in cv_lower][:20],
-        missing_keywords=[kw for kw in jd_keywords if kw.lower() not in cv_lower][:20],
+        matched_keywords=[kw for kw, ok in zip(jd_keywords, found) if ok][:20],
+        missing_keywords=[kw for kw, ok in zip(jd_keywords, found) if not ok][:20],
     )
 
 
-def _keyword_match_score(cv_text: str, jd_keywords: list[str]) -> float:
-    if not jd_keywords:
-        return 0.5
-    cv_lower = cv_text.lower()
-    matched = sum(1 for kw in jd_keywords if kw.lower() in cv_lower)
-    return matched / len(jd_keywords)
+def _contains_word(folded_text: str, keyword: str) -> bool:
+    """Whole-word match on folded text ("java" does not match "javascript")."""
+    return (
+        re.search(rf"(?<!\w){re.escape(_fold(keyword))}(?!\w)", folded_text) is not None
+    )
 
 
 def _structure_score(parsed_cv: NormalizedCV) -> float:
@@ -180,8 +216,25 @@ def _structure_score(parsed_cv: NormalizedCV) -> float:
     return min(1.0, score)
 
 
-def _extract_jd_keywords(jd_text: str) -> list[str]:
-    words = re.findall(r"\b[a-zA-Z][a-zA-Z0-9+#.]+\b", jd_text)
-    filtered = [w for w in words if w.lower() not in _STOP_WORDS and len(w) > 2]
-    counter = Counter(w.lower() for w in filtered)
-    return [word for word, _ in counter.most_common(40)]
+def _extract_jd_keywords(jd_text: str, company: str = "") -> list[str]:
+    """Most frequent content words of an offer (FR/EN), company name excluded.
+
+    Words are counted on their folded form, so "Développeur" and "developpeur"
+    are one keyword; the most frequent spelling (accents kept) is returned.
+    """
+    company_tokens = {_fold(w) for w in _WORD_RE.findall(company or "")}
+    counts: Counter[str] = Counter()
+    spellings: dict[str, Counter[str]] = {}
+    for word in _WORD_RE.findall(jd_text):
+        folded = _fold(word)
+        if (
+            len(folded) < _MIN_KEYWORD_LEN
+            or folded in _STOP_WORDS
+            or folded in company_tokens
+        ):
+            continue
+        counts[folded] += 1
+        spellings.setdefault(folded, Counter())[word.lower()] += 1
+    return [
+        spellings[f].most_common(1)[0][0] for f, _ in counts.most_common(_TOP_KEYWORDS)
+    ]

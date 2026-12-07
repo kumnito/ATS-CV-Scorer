@@ -56,7 +56,25 @@ os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _early_arg(flag: str) -> str | None:
+    """Read *flag* before argparse: the import path must be set before `src` is imported."""
+    for i, arg in enumerate(sys.argv):
+        if arg == flag and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+        if arg.startswith(flag + "="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+# --src-root: import `src` from another checkout (e.g. a git worktree of the
+# commit *before* a fix) while reading data from this one → before/after
+# measured on the real production code of each version.
+SRC_ROOT = Path(_early_arg("--src-root") or ROOT).resolve()
 sys.path.insert(0, str(ROOT))
+if SRC_ROOT != ROOT:
+    sys.path.insert(0, str(SRC_ROOT))
 
 PRIVATE_DIR = ROOT / "benchmarks" / "private"
 CORPUS_DIR = ROOT / "tests" / "fixtures" / "sample_cvs"
@@ -138,6 +156,16 @@ class Encoded:
     tokens_encoded: int
 
 
+def _truncate_to_tokens(model, text: str) -> str:
+    """Pre-lot-3 production path (SemanticScorer before chunked encoding): keep
+    the first max_seq_length tokens. Kept here so config A stays measurable."""
+    tokenizer = model.tokenizer
+    token_ids = tokenizer.encode(
+        text, add_special_tokens=False, truncation=True, max_length=model.max_seq_length
+    )
+    return tokenizer.decode(token_ids)
+
+
 class PrefixedEncoder:
     """Duck-typed SentenceTransformer that prepends an E5 prefix (for SectorDetector)."""
 
@@ -175,8 +203,6 @@ class EmbeddingConfig:
 
     def encode(self, text: str, role: str) -> Encoded:
         import numpy as np
-
-        from src.services.semantic_scorer import _truncate_to_tokens
 
         total = self.count_tokens(text)
         if not self.chunked:
@@ -345,9 +371,6 @@ def detection_accuracy(rows: list[dict], cfg: str, threshold: float) -> tuple[fl
 
 
 def main() -> None:  # noqa: C901 — linear measurement script
-    from tests.fixtures.ensure_corpus import ensure_sample_cvs
-
-    ensure_sample_cvs(CORPUS_DIR)  # PDFs are git-ignored: rebuild what is missing
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--private-dir", type=Path, default=PRIVATE_DIR)
     ap.add_argument("--out-dir", type=Path, default=PRIVATE_DIR / "results")
@@ -355,10 +378,40 @@ def main() -> None:  # noqa: C901 — linear measurement script
     ap.add_argument("--mlflow-uri", default=None, help="default: file:<out-dir>/mlruns")
     ap.add_argument("--no-mlflow", action="store_true")
     ap.add_argument("--ram-probe", default=None, help=argparse.SUPPRESS)
+    ap.add_argument("--src-root", type=Path, default=ROOT,
+                    help="checkout whose src/ is measured (default: this one)")
+    ap.add_argument("--fr-set", metavar="LABEL", default=None,
+                    help="lot 3: score the French set (calibration + pool) → <out-dir>/LABEL/")
+    ap.add_argument("--kw-explore", action="store_true",
+                    help="lot 3: compare keyword extractors on the French set")
+    ap.add_argument("--cost", metavar="LABEL", default=None,
+                    help="lot 3: time score_many on --n-offers pool offers")
+    ap.add_argument("--n-offers", type=int, default=50)
+    ap.add_argument("--threads", default="2,6", help="torch threads for --cost")
+    ap.add_argument("--compare", nargs="+", metavar="LABEL", default=None,
+                    help="lot 3: compare --fr-set summaries")
     args = ap.parse_args()
 
     if args.ram_probe:
         ram_probe(args.ram_probe)
+        return
+
+    from tests.fixtures.ensure_corpus import ensure_sample_cvs
+
+    ensure_sample_cvs(CORPUS_DIR)  # PDFs are git-ignored: rebuild what is missing
+
+    if args.fr_set or args.kw_explore or args.cost or args.compare:
+        import fr_set
+
+        if args.compare:
+            fr_set.compare(args.out_dir, args.compare)
+        if args.kw_explore:
+            fr_set.run_kw_explore(args.private_dir, args.out_dir)
+        if args.fr_set:
+            fr_set.run_fr_set(args.fr_set, args.private_dir, args.out_dir, MIN_SCORE_THRESHOLD)
+        if args.cost:
+            fr_set.run_cost(args.private_dir, args.out_dir, args.cost, args.repeats,
+                            args.n_offers, [int(t) for t in args.threads.split(",")])
         return
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -446,7 +499,15 @@ def main() -> None:  # noqa: C901 — linear measurement script
                 "encode_ms_median": round(ms, 1),
             })
     a_v0 = next(r for r in rows if r["config"] == "A" and r["variant"] == "V0")
-    assert abs(a_v0["semantic"] - prod.breakdown.semantic_similarity) < 0.05, "A ≠ production"
+    import src.services.semantic_scorer as prod_module
+
+    if hasattr(prod_module, "_chunk_texts"):
+        # Lot 3+: production encodes offers by chunks, A stays the former
+        # truncation path (run with --src-root <pre-lot-3 checkout> to check A).
+        print(f"Production (lot 3, offres par morceaux) : sémantique V0 = "
+              f"{prod.breakdown.semantic_similarity} · config A (troncature) = {a_v0['semantic']}")
+    else:
+        assert abs(a_v0["semantic"] - prod.breakdown.semantic_similarity) < 0.05, "A ≠ production"
 
     # --- Corpus: detection (A vs C) + null distribution of scores -----------
     corpus_rows: list[dict] = []

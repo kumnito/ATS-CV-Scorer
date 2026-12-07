@@ -196,10 +196,28 @@ class TestClaudeFeedbackPromptRules:
         system_text = kwargs["system"][0]["text"]
         assert claude_feedback._NO_FABRICATION_RULE in system_text
 
-    def test_sector_prompt_labels_confidence_as_offer_independent(self):
+    def test_sector_prompt_separates_cv_title_from_reference_profile(self):
+        """Recette 35fbbe5: the profile name was read as the CV's current title."""
+        cv = _make_parsed_cv().model_copy(update={"job_title": "AI Engineer"})
+        sector = _make_sector_result()
+        sector.job_title = "Machine Learning Engineer"
+        user_msg = self._sent_kwargs(sector, parsed_cv=cv)["messages"][0]["content"]
+        assert "**Intitulé figurant en tête du CV** : AI Engineer" in user_msg
+        assert "**Métier de référence** : Machine Learning Engineer" in user_msg
+        assert "ce n'est pas un intitulé écrit dans le CV" in user_msg
+        assert "**Intitulé** : Machine Learning Engineer" not in user_msg
+
+    def test_sector_prompt_without_cv_title(self):
         user_msg = self._sent_kwargs(_make_sector_result())["messages"][0]["content"]
-        assert "Confiance de détection du métier (indépendante de l'offre)" in user_msg
-        assert "**Confiance** :" not in user_msg
+        assert "**Intitulé figurant en tête du CV** : non repéré" in user_msg
+
+    @pytest.mark.parametrize("with_sector", [True, False])
+    def test_prompt_never_sends_detection_confidence(self, with_sector):
+        """Offer-independent: Claude read it as an ATS grade (recette 35fbbe5)."""
+        sector = _make_sector_result() if with_sector else None
+        user_msg = self._sent_kwargs(sector)["messages"][0]["content"]
+        assert "onfiance" not in user_msg
+        assert "70%" not in user_msg and "70 %" not in user_msg
 
     def test_sector_prompt_leads_with_compatibility_score(self):
         user_msg = self._sent_kwargs(_make_sector_result())["messages"][0]["content"]

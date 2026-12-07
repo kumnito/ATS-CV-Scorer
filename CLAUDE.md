@@ -130,7 +130,7 @@ PDF
 
 `ClaudeFeedback.generate_feedback()` accepte `sector_result` et `criteria_results` (optionnels, rétrocompatible) :
 
-- Quand fournis : prompt inclut le score CV/offre détaillé (sémantique, mots-clés, mots-clés absents, repères de lecture de l'échelle — `_build_score_block`, aussi dans le prompt générique) + profil détecté + confiance + critères obligatoires KO (label + evidence) + critères recommandés KO. Instructions Claude : 3 parties (POINTS FORTS / POINTS À AMÉLIORER / CONSEIL PRIORITAIRE), max 250 mots.
+- Quand fournis : prompt inclut le score CV/offre détaillé (sémantique, mots-clés, mots-clés absents, repères de lecture de l'échelle — `_build_score_block`, aussi dans le prompt générique) + intitulé du CV (`parsed_cv.job_title`) + métier de référence (`sector_result.job_title`, nom du profil — présenté comme catégorie interne, jamais comme intitulé du CV) + critères obligatoires KO (label + evidence) + critères recommandés KO. **Pas de confiance de détection** (indépendante de l'offre, Claude la lisait comme une note ATS). Instructions Claude : 3 parties (POINTS FORTS / POINTS À AMÉLIORER / CONSEIL PRIORITAIRE), max 250 mots.
 - Sans `sector_result` : prompt générique original (comportement pré-Phase F).
 - `app.py` transmet `sector_result_state` + `quality_report_state.criteria_results` au handler "Analyser cette offre".
 
@@ -155,7 +155,7 @@ PDF
 
 ## État actuel
 
-- **436 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`).
+- **439 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`).
 - **Benchmark sectoriel** : mesure la **justesse** (secteur détecté ∈ secteurs attendus de `corpus_labels.json`, `non_detecte` = faux), et non le seul taux de détection. Sur 25 CVs : secteur juste 64 % (16/25 ; 71 % EN, 55 % FR), précision parmi les CVs détectés 89 %. Objectif ≥ 80 % non atteint. `make benchmark-sectoriel` génère `tests/fixtures/benchmark_sectoriel.csv`.
 - **Déployé** : HF Spaces `voroman/ats-cv-scorer`, remote `hf`.
 - **Keep-alive HF** : `.github/workflows/keep-alive.yml` — ping de `/` toutes les 6h (le Space `cpu-basic` s'endort après 48h d'inactivité). `workflow_dispatch` pour un ping manuel. Seul workflow du repo — **il n'y a pas de CI GitHub** (tests/lint restent locaux via `make test` / `make lint`). GitHub désactive les workflows `schedule` sur les repos publics après 60 jours sans commit : si le Space s'endort, vérifier d'abord l'onglet Actions.

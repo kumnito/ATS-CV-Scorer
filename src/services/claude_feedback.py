@@ -68,13 +68,25 @@ que si le CV démontre déjà la capacité correspondante (règle absolue).
 def _build_sector_block(
     sector_result: "SectorDetectionResult",
     criteria_results: list[CriterionResult],
+    cv_title: Optional[str] = None,
 ) -> str:
+    # sector_result.job_title is the display name of the matched profile (e.g.
+    # "Machine Learning Engineer" for a CV titled "AI Engineer", via the
+    # profile's aliases), not a title written in the CV. Labelled "Intitulé",
+    # Claude took it for the CV's current title and advised replacing it
+    # (recette 35fbbe5): send the CV's own title and name the profile as an
+    # internal reference category.
     lines = [
-        "## Profil détecté par l'ATS",
-        f"- **Intitulé** : {sector_result.job_title}",
+        "## Métier de référence utilisé par l'outil",
+        f"- **Intitulé figurant en tête du CV** : {cv_title or 'non repéré'}",
+        f"- **Métier de référence** : {sector_result.job_title} — catégorie "
+        "interne qui sert à choisir les critères d'évaluation ; ce n'est pas un "
+        "intitulé écrit dans le CV, ne le présente jamais comme tel",
         f"- **Secteur** : {sector_result.sector}",
-        "- **Confiance de détection du métier (indépendante de l'offre)** : "
-        f"{sector_result.confidence:.0%}",
+        # La confiance de détection n'est pas envoyée : indépendante de l'offre,
+        # Claude la réinterprétait comme une note ATS (« confiance de détection :
+        # 45 % → titre peu visible »), même avec un libellé explicite. Elle reste
+        # affichée dans l'UI.
         "",
     ]
     ko_req = [r for r in criteria_results if r.score == 0 and r.required]
@@ -129,7 +141,9 @@ class ClaudeFeedback:
             )
 
         if sector_result is not None:
-            sector_block = _build_sector_block(sector_result, criteria_results or [])
+            sector_block = _build_sector_block(
+                sector_result, criteria_results or [], cv_title=parsed_cv.job_title
+            )
             user_content = f"""{_build_score_block(scoring_result)}
 {sector_block}
 ## Offre d'emploi
@@ -144,7 +158,7 @@ class ClaudeFeedback:
 ---
 Génère un feedback structuré en 3 parties :
 
-**1. POINTS FORTS** (2-3 éléments positifs spécifiques au profil {sector_result.job_title})
+**1. POINTS FORTS** (2-3 éléments positifs spécifiques au métier de référence {sector_result.job_title})
 
 **2. POINTS À AMÉLIORER** (basé sur les critères obligatoires non satisfaits — sois précis et actionnable, pas générique)
 

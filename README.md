@@ -88,7 +88,7 @@ PDF
 │  (weight 0-100, req) │    │  ClaudeFeedback (on demand)       │
 │                      │    │                                    │
 │  ATSReadability      │    │  sector-aware prompt:             │
-│  ProfileStrength     │    │  - profil détecté + confiance     │
+│  ProfileStrength     │    │  - intitulé CV + métier de réf.   │
 │  Recommendations     │    │  - critères obligatoires KO       │
 │  CriterionResult[]   │    │  - critères recommandés KO        │
 └──────────┬───────────┘    │  3-part output: POINTS FORTS /   │
@@ -241,7 +241,7 @@ Réutilise le CV déjà parsé. Pas de re-traitement PDF.
 **7. Feedback Claude — ClaudeFeedback**
 
 Prompt enrichi avec le contexte sectoriel :
-- Profil détecté, confiance, critères obligatoires non satisfaits (label + evidence), critères recommandés non satisfaits.
+- Intitulé figurant en tête du CV et métier de référence détecté, présenté comme une catégorie interne (pas comme un intitulé du CV), critères obligatoires non satisfaits (label + evidence), critères recommandés non satisfaits. La confiance de détection n'est pas envoyée : indépendante de l'offre, Claude la lisait comme une note ATS. Elle reste affichée dans l'UI.
 - Instructions : 3 parties structurées (POINTS FORTS / POINTS À AMÉLIORER / CONSEIL PRIORITAIRE), max 250 mots, FR.
 - Fallback générique si `sector_result=None`.
 
@@ -348,7 +348,7 @@ make install        # dépendances runtime
 make install-dev    # + pytest, fpdf2, reportlab (tests + benchmark)
 make run            # UI Gradio → http://localhost:7860
 make dev            # API FastAPI → http://localhost:8000/docs
-make test           # 436 tests, 0 skippé
+make test           # 439 tests, 0 skippé
 make benchmark-sectoriel  # rapport CSV justesse détection × scoring par CV
 make update-lexicons      # régénère lexicons_generated.json (voir ci-dessous)
 ```

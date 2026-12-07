@@ -118,11 +118,18 @@ PDF
 - `detection_keywords` en FR **et** EN pour tous les profils `informatique_digital` (CVs anglophones).
 - Correction manuelle : dropdown UI → `SectorDetector.make_forced_result(profile_id)`.
 
+## Score de compatibilité CV / offre (lot 3)
+
+- `overall_score = (35 × sémantique + 40 × mots-clés) / 75` (0-100). La structure n'en fait plus partie : `breakdown.structure_completeness` reste calculé (API, rapport qualité) mais ne pèse pas.
+- Sémantique : offre encodée par morceaux de 254 tokens (moyenne), CV sur sa **première fenêtre** (`_CV_MAX_CHUNKS = 1`). Mesuré : moyenner les morceaux du CV, ou prendre leur max, dégrade la validation.
+- Repères calibrés dans `semantic_scorer.py` : `MATCH_SCORE_MIN = 28.5` (filtre `job_matcher._MIN_SCORE_THRESHOLD`, orange) et `MATCH_SCORE_GOOD = 33.5` (vert). **Échelle distincte du score qualité du CV** (70/50) : ne pas réutiliser `_score_color_hex` pour les offres (`_match_score_color_hex` dans `app.py`).
+- Toute modification du score se mesure avant/après avec `benchmarks/measure_scoring.py --fr-set <label>` (+ `--src-root` d'un worktree pour l'avant, `--compare`, `--cost`). Données dans `benchmarks/private/` (jamais committées), vérité terrain par code ROME dans `tests/fixtures/corpus_labels.json`. Seuils à recalibrer si la formule change.
+
 ## Feedback Claude sectoriel
 
 `ClaudeFeedback.generate_feedback()` accepte `sector_result` et `criteria_results` (optionnels, rétrocompatible) :
 
-- Quand fournis : prompt inclut profil détecté + confiance + critères obligatoires KO (label + evidence) + critères recommandés KO. Instructions Claude : 3 parties (POINTS FORTS / POINTS À AMÉLIORER / CONSEIL PRIORITAIRE), max 250 mots.
+- Quand fournis : prompt inclut le score CV/offre détaillé (sémantique, mots-clés, mots-clés absents, repères de lecture de l'échelle — `_build_score_block`, aussi dans le prompt générique) + profil détecté + confiance + critères obligatoires KO (label + evidence) + critères recommandés KO. Instructions Claude : 3 parties (POINTS FORTS / POINTS À AMÉLIORER / CONSEIL PRIORITAIRE), max 250 mots.
 - Sans `sector_result` : prompt générique original (comportement pré-Phase F).
 - `app.py` transmet `sector_result_state` + `quality_report_state.criteria_results` au handler "Analyser cette offre".
 
@@ -147,7 +154,7 @@ PDF
 
 ## État actuel
 
-- **418 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`).
+- **426 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`).
 - **Benchmark sectoriel** : mesure la **justesse** (secteur détecté ∈ secteurs attendus de `corpus_labels.json`, `non_detecte` = faux), et non le seul taux de détection. Sur 25 CVs : secteur juste 64 % (16/25 ; 71 % EN, 55 % FR), précision parmi les CVs détectés 89 %. Objectif ≥ 80 % non atteint. `make benchmark-sectoriel` génère `tests/fixtures/benchmark_sectoriel.csv`.
 - **Déployé** : HF Spaces `voroman/ats-cv-scorer`, remote `hf`.
 - **Keep-alive HF** : `.github/workflows/keep-alive.yml` — ping de `/` toutes les 6h (le Space `cpu-basic` s'endort après 48h d'inactivité). `workflow_dispatch` pour un ping manuel. Seul workflow du repo — **il n'y a pas de CI GitHub** (tests/lint restent locaux via `make test` / `make lint`). GitHub désactive les workflows `schedule` sur les repos publics après 60 jours sans commit : si le Space s'endort, vérifier d'abord l'onglet Actions.

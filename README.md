@@ -53,7 +53,7 @@ PDF
                           ▼
 ┌─────────────────────────────────────────────────────────────┐
 │  NLPPipeline                                                │
-│    → job_title   (regex JOB_TITLE_KEYWORDS, 200+ titles)    │
+│    → job_title   (regex JOB_TITLE_KEYWORDS, 58 keywords)    │
 │    → location    (postal code regex → filtered NER fallback) │
 │    → postal_code (enables precise Adzuna geocoding)         │
 │    → skills_flat (regex ALL_SKILLS_RE on raw_text)          │
@@ -169,7 +169,7 @@ Cascade de confiance (confidence = `min(1.0, word_count / 450)`) :
 
 **2. NLP — NLPPipeline**
 
-- `job_title` : regex `JOB_TITLE_KEYWORDS` (200+ métiers FR/EN) sur les premières lignes du header.
+- `job_title` : regex `JOB_TITLE_KEYWORDS` (58 mots-clés FR/EN, 56 distincts) sur les premières lignes du header. Des métiers courants (infirmier, comptable, cuisinier, maçon…) n'y figurent pas : `job_title` reste vide et le secteur n'est pas détecté (dette, voir `CLAUDE.md`).
 - `location` : cascade `POSTAL_FIRST_RE` (code-avant-ville, ex. `59170 Croix`) → `POSTAL_CODE_CITY_RE` (ville-avant, ex. `Croix, 59170`) → NER filtré (`LOCATION_BLOCKLIST` + `STREET_TOKENS`). Même priorité dans `CVTransformer`. Évite les faux positifs sur les noms de rues (ex. `Jean Jaurès`).
 - `skills_flat` : regex pré-compilée `ALL_SKILLS_RE` sur `raw_text` (union des lexiques catégorisés ML / MLOps / Cloud / Data / Langages / Commerce / Autres).
 - `sector` : scan `SECTOR_KEYWORDS` sur le texte des expériences (titre + company + bullets).
@@ -212,15 +212,31 @@ Réutilise le CV déjà parsé. Pas de re-traitement PDF.
 - Disponibilité vérifiée en parallèle (`ThreadPoolExecutor`) au chargement de l'onglet.
 - 3 variantes de requête par source : titre de base + synonyme (`JOB_TITLE_SYNONYMS`) + titre × secteur.
 - Géocodage : `"59170 Croix"` (code postal + ville) → Adzuna précis. Région manuelle prioritaire sur la localisation CV.
-- Déduplication par URL, seuil qualité `_MIN_SCORE_THRESHOLD = 25.0`, signal `few_results` si < 3 offres.
+- Déduplication par URL, seuil qualité `_MIN_SCORE_THRESHOLD = 28.5` (calibré, voir section 6), signal `few_results` si < 3 offres.
 
-**6. Scoring sémantique — SemanticScorer**
+**6. Score de compatibilité CV / offre — SemanticScorer**
 
-`overall_score = 0.40 × keyword_match + 0.35 × semantic_similarity + 0.25 × structure_completeness`
+`overall_score = (35 × semantic_similarity + 40 × keyword_match) / 75` — échelle 0-100, soit ≈ 46,7 % sémantique et 53,3 % mots-clés.
 
-- `semantic_similarity` : MiniLM, offre encodée par morceaux de 254 tokens (chevauchement 50 %, moyenne normalisée) pour que la description du poste compte même après une longue présentation de l'entreprise ; CV encodé sur sa première fenêtre (titre, accroche, dernier poste).
+- `semantic_similarity` : MiniLM. L'offre est encodée par morceaux de 254 tokens (chevauchement 50 %, moyenne normalisée), pour que la description du poste compte même après une longue présentation de l'entreprise. Le CV est encodé sur sa première fenêtre (titre, accroche, dernier poste) ; la suite du CV compte via les mots-clés.
 - `keyword_match` : part des 40 mots les plus fréquents de l'offre (mots vides FR/EN et mots génériques d'annonce retirés, nom de l'entreprise exclu) présents dans le CV, en mots entiers, sans tenir compte des accents ni de la casse.
-- Mesures avant/après sur un jeu français (offres France Travail, vérité terrain par code ROME) : `benchmarks/measure_scoring.py --fr-set`.
+- `structure_completeness` reste calculé et renvoyé dans `breakdown`, mais ne fait plus partie du score : il est identique pour toutes les offres d'un même CV et ne faisait que décaler ses scores. La structure du CV est évaluée dans le rapport de qualité (onglet 1).
+- Repères (calibrés, voir ci-dessous) : une offre est retenue à partir de **28,5** (`MATCH_SCORE_MIN`, seuil de filtrage) et affichée en vert à partir de **33,5** (`MATCH_SCORE_GOOD`). Une offre adaptée obtient typiquement 28 à 44 : un score sous 50 n'est pas faible sur cette échelle.
+
+**Méthode d'évaluation** (`benchmarks/measure_scoring.py --fr-set`, données dans `benchmarks/private/`, non versionnées) :
+
+- Jeu étiqueté : 12 CV (10 CV synthétiques français couvrant 8 métiers, dont 2 longs de plus de 1 000 tokens, et 2 CV du corpus) × 10 offres France Travail de métiers éloignés pour la calibration, et 124 autres offres France Travail pour la validation hors échantillon. Une offre est **adaptée** à un CV quand son code ROME appartient à l'ensemble des codes du métier du CV (`tests/fixtures/corpus_labels.json`), fixé avant tout calcul de score.
+- Mesure : AUC (probabilité qu'une paire CV/offre adaptée ait un meilleur score qu'une paire non adaptée). Avant/après mesurés sur le code de production de chaque version (`--src-root` sur un worktree).
+
+| AUC (calibration / validation) | Avant le lot 3 | Après |
+|---|---|---|
+| `overall_score` | 0,826 / 0,810 | **0,956 / 0,916** |
+| sémantique | 0,771 / 0,865 | 0,873 / 0,869 |
+| mots-clés | 0,786 / 0,746 | 0,957 / 0,895 |
+
+- Seuil : le plus haut score qui garde au moins 90 % des offres adaptées de la calibration → 28,5. En validation, il garde 87 % des offres adaptées et rejette 83 % des autres. L'ancien seuil (25 sur l'ancienne formule) ne rejetait que 0,5 % des offres non adaptées.
+- Réserves : la calibration ne compte que 12 paires adaptées (chaque paire pèse environ 8 points de rappel) et repose sur des CV synthétiques. Les offres non adaptées de la validation sont surtout d'autres métiers, alors qu'en production les offres viennent de requêtes construites sur le titre du CV, donc plus proches les unes des autres. Les seuils sont à re-mesurer quand le jeu s'agrandit. Les poids 35/40 n'ont pas été réajustés sur cet échantillon.
+- Coût : l'encodage par morceaux multiplie environ par 3,4 le temps de `score_many` sur des offres France Travail complètes (50 offres, 2 threads CPU : 1,9 s → 6,3 s). Adzuna et Jooble ne renvoient que des extraits. La durée réelle est loggée à chaque recherche (`job_matcher | score_many: …`).
 
 **7. Feedback Claude — ClaudeFeedback**
 
@@ -254,7 +270,7 @@ Réponse `ATSResponse` :
 
 ```json
 {
-  "scoring_result": {"overall_score": 68.4, "breakdown": {...}, "missing_keywords": [...], "feedback": null},
+  "scoring_result": {"overall_score": 36.8, "breakdown": {...}, "missing_keywords": [...], "feedback": null},
   "parsed_cv": {"job_title": "Data Scientist", "skills_flat": [...], ...},
   "processing_time_seconds": 1.243,
   "detected_sector": "Informatique & Digital",
@@ -332,7 +348,7 @@ make install        # dépendances runtime
 make install-dev    # + pytest, fpdf2, reportlab (tests + benchmark)
 make run            # UI Gradio → http://localhost:7860
 make dev            # API FastAPI → http://localhost:8000/docs
-make test           # 418 tests, 0 skippé
+make test           # 426 tests, 0 skippé
 make benchmark-sectoriel  # rapport CSV justesse détection × scoring par CV
 make update-lexicons      # régénère lexicons_generated.json (voir ci-dessous)
 ```

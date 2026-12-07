@@ -120,7 +120,7 @@ flowchart TD
     E --> F
 
     F --> G["NLPPipeline\ntitle · location · skills · sector"]
-    G --> SD["SectorDetector\n134 profils · 9 secteurs\nMiniLM n-gram"]
+    G --> SD["SectorDetector\n134 profils · 23 secteurs\nMiniLM n-gram"]
     SD --> CB["CriteriaBuilder\n→ CVQualityScorer\ncritères adaptatifs"]
     CB --> R1["ATSReadability\nProfileStrength\nRecommendations"]
 
@@ -142,7 +142,7 @@ flowchart TD
 | Extraction PDF | pdfplumber (layout-aware) → Tesseract OCR → Vision LLM, cascade 3 niveaux |
 | NLP | spaCy `en_core_web_sm` + regex (lexiques FR/EN) |
 | Scoring sémantique | `sentence-transformers` `all-MiniLM-L6-v2` |
-| Détection secteur | MiniLM cosine sim · 134 profils · 9 secteurs · n-gram title matching |
+| Détection secteur | MiniLM cosine sim · 134 profils · 23 secteurs · n-gram title matching |
 | Scoring ATS adaptatif | `CVQualityScorer` — critères pondérés par profil sectoriel |
 | Feedback IA | Anthropic Claude (`claude-sonnet-4-6`) · prompt sectoriel · réponse FR |
 | Recherche d'offres | `JobSearchOrchestrator` — Adzuna, Jooble, France Travail (OAuth2) |
@@ -217,6 +217,10 @@ Réutilise le CV déjà parsé. Pas de re-traitement PDF.
 **6. Scoring sémantique — SemanticScorer**
 
 `overall_score = 0.40 × keyword_match + 0.35 × semantic_similarity + 0.25 × structure_completeness`
+
+- `semantic_similarity` : MiniLM, offre encodée par morceaux de 254 tokens (chevauchement 50 %, moyenne normalisée) pour que la description du poste compte même après une longue présentation de l'entreprise ; CV encodé sur sa première fenêtre (titre, accroche, dernier poste).
+- `keyword_match` : part des 40 mots les plus fréquents de l'offre (mots vides FR/EN et mots génériques d'annonce retirés, nom de l'entreprise exclu) présents dans le CV, en mots entiers, sans tenir compte des accents ni de la casse.
+- Mesures avant/après sur un jeu français (offres France Travail, vérité terrain par code ROME) : `benchmarks/measure_scoring.py --fr-set`.
 
 **7. Feedback Claude — ClaudeFeedback**
 
@@ -328,8 +332,8 @@ make install        # dépendances runtime
 make install-dev    # + pytest, fpdf2, reportlab (tests + benchmark)
 make run            # UI Gradio → http://localhost:7860
 make dev            # API FastAPI → http://localhost:8000/docs
-make test           # 396 tests, 0 skippé
-make benchmark-sectoriel  # rapport CSV détection × scoring par CV
+make test           # 418 tests, 0 skippé
+make benchmark-sectoriel  # rapport CSV justesse détection × scoring par CV
 make update-lexicons      # régénère lexicons_generated.json (voir ci-dessous)
 ```
 

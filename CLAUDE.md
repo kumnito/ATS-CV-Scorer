@@ -11,7 +11,7 @@ feedback IA Claude. Déployé sur Hugging Face Spaces.
 | Extraction PDF | pdfplumber → Tesseract OCR → Vision LLM Claude, cascade 3 niveaux |
 | NLP | spaCy `en_core_web_sm` + regex (lexiques FR/EN dans `lexicons.py`) |
 | Scoring sémantique | sentence-transformers `all-MiniLM-L6-v2` |
-| Détection secteur | MiniLM cosine sim · 134 profils · 9 secteurs (`sector_registry.py`) |
+| Détection secteur | MiniLM cosine sim · 134 profils · 23 secteurs (`sector_registry.py`) |
 | Scoring ATS | `CVQualityScorer` — critères pondérés par profil sectoriel |
 | Feedback IA | Anthropic Claude `claude-sonnet-4-6` · prompt sectoriel · réponse FR |
 | Recherche d'offres | Adzuna (`ADZUNA_ID`/`ADZUNA_API_KEY`) · Jooble · France Travail OAuth2 |
@@ -29,7 +29,7 @@ src/
     lexicons.py        — lexiques FR/EN (skills, secteurs, regex pré-compilées)
                          init_lexicons() idempotent, appelé au démarrage
     sector_profiles.py — dataclass SectorProfile
-    sector_registry.py — 134 profils en 9 secteurs + ALL_PROFILES + GENERIC_PROFILE
+    sector_registry.py — 134 profils en 23 secteurs + ALL_PROFILES + GENERIC_PROFILE
     budget_guard.py    — quota global appels Claude (fichier JSON persistant)
   services/
     cv_transformer.py      — extraction PDF cascade 3 niveaux, layout-aware
@@ -61,10 +61,18 @@ app.py                     — UI Gradio (point d'entrée HF Spaces)
   keep-alive.yml           — cron 6h : ping HTTP du Space (anti mise en veille 48h)
 tests/
   test_*.py                — un fichier par service, mocks httpx.MockTransport
-  benchmark_sectoriel.py   — rapport CSV : détection × scoring par CV du corpus
+  benchmark_sectoriel.py   — rapport CSV : justesse de la détection × scoring par CV
   fixtures/
-    sample_cvs/            — 15 CVs PDF (corpus benchmark)
+    sample_cvs/            — 25 CVs PDF (corpus benchmark, ignorés par git,
+                             régénérés par ensure_corpus.py / make fixtures)
+    corpus_labels.json     — vérité terrain : secteurs/profils attendus, offre
+                             adaptée, codes ROME par métier
+    generate_fr_cvs.py     — 10 CVs synthétiques FR (données fictives)
     benchmark_sectoriel.csv
+benchmarks/
+  measure_scoring.py       — mesures du scoring (lot 2) + jeu FR (--fr-set,
+                             --compare, --cost, --kw-explore ; --src-root)
+  fetch_offres_fr.py       — offres France Travail → benchmarks/private/ (non suivi)
 ```
 
 ## Conventions
@@ -139,8 +147,8 @@ PDF
 
 ## État actuel
 
-- **396 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`).
-- **Benchmark sectoriel** : détection ≥ 80% sur le corpus de 15 CVs. `make benchmark-sectoriel` génère `tests/fixtures/benchmark_sectoriel.csv`.
+- **418 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`).
+- **Benchmark sectoriel** : mesure la **justesse** (secteur détecté ∈ secteurs attendus de `corpus_labels.json`, `non_detecte` = faux), et non le seul taux de détection. Sur 25 CVs : secteur juste 64 % (16/25 ; 71 % EN, 55 % FR), précision parmi les CVs détectés 89 %. Objectif ≥ 80 % non atteint. `make benchmark-sectoriel` génère `tests/fixtures/benchmark_sectoriel.csv`.
 - **Déployé** : HF Spaces `voroman/ats-cv-scorer`, remote `hf`.
 - **Keep-alive HF** : `.github/workflows/keep-alive.yml` — ping de `/` toutes les 6h (le Space `cpu-basic` s'endort après 48h d'inactivité). `workflow_dispatch` pour un ping manuel. Seul workflow du repo — **il n'y a pas de CI GitHub** (tests/lint restent locaux via `make test` / `make lint`). GitHub désactive les workflows `schedule` sur les repos publics après 60 jours sans commit : si le Space s'endort, vérifier d'abord l'onglet Actions.
 - **Pipeline diagram animé** : `src/ui/pipeline_diagram.py` — schéma 7 blocs + connecteurs SVG `stroke-dashoffset` (animation draw 2s/étape). Bridge `MutationObserver` injecté via `head=<script>` pour transitions CSS zero-clignotement. Schéma rendu une seule fois (yield 1), JS mis à jour via `stage_signal_html` caché.
@@ -150,4 +158,5 @@ PDF
 | Dette | Impact | Effort |
 |---|---|---|
 | Lexiques ESCO snapshot statique | `lexicons_generated.json` + `lexicons_embeddings.npy` versionnés (7 KB + 164 KB) — snapshot à régénérer via `make update-lexicons` quand l'ESCO évolue | Faible — commit + push suffit |
+| `JOB_TITLE_KEYWORDS` limité à 58 mots-clés | Sans `infirmier`, `comptable`, `cuisinier`, `maçon`… → `job_title` vide → `title_sim` = 0 → `non_detecte` sur des CVs FR non tech (cause principale des 64 %). Lot ultérieur dédié à la détection | Moyen — dériver le lexique des alias des 134 profils, re-mesurer avec `benchmark_sectoriel` |
 | France Travail absent de `/find-jobs` API | Orchestrateur API : Adzuna + Jooble seulement | Faible — ajouter `FranceTravailProvider` à `_orchestrator` dans `server.py` |

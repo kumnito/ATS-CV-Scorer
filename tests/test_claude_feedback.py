@@ -149,6 +149,58 @@ class TestClaudeFeedbackSectoriel:
         assert "Job Description" in user_msg
 
 
+class TestClaudeFeedbackPromptRules:
+    def _sent_kwargs(self, sector_result=None) -> dict:
+        with patch("src.services.claude_feedback.anthropic.Anthropic") as mock_anthropic:
+            mock_client = MagicMock()
+            mock_client.messages.create.return_value = _mock_anthropic_response()
+            mock_anthropic.return_value = mock_client
+            ClaudeFeedback(api_key="sk-test").generate_feedback(
+                _make_parsed_cv(),
+                "Job description",
+                _make_scoring_result(),
+                sector_result=sector_result,
+                criteria_results=_make_criteria_results() if sector_result else None,
+            )
+        return mock_client.messages.create.call_args.kwargs
+
+    def test_system_prompt_contains_no_fabrication_rule(self):
+        rule = claude_feedback._NO_FABRICATION_RULE
+        assert rule in claude_feedback._SYSTEM_PROMPT
+        assert "Ne suggère jamais d'ajouter une expérience, un projet, un diplôme" in rule
+        assert "(b) une action hors CV" in rule
+
+    @pytest.mark.parametrize("with_sector", [True, False])
+    def test_no_fabrication_rule_sent_in_both_branches(self, with_sector):
+        kwargs = self._sent_kwargs(_make_sector_result() if with_sector else None)
+        system_text = kwargs["system"][0]["text"]
+        assert claude_feedback._NO_FABRICATION_RULE in system_text
+
+    def test_sector_prompt_labels_confidence_as_offer_independent(self):
+        user_msg = self._sent_kwargs(_make_sector_result())["messages"][0]["content"]
+        assert "Confiance de détection du métier (indépendante de l'offre)" in user_msg
+        assert "**Confiance** :" not in user_msg
+
+    def test_sector_prompt_leads_with_compatibility_score(self):
+        user_msg = self._sent_kwargs(_make_sector_result())["messages"][0]["content"]
+        assert user_msg.startswith("## Score de compatibilité CV / offre : 72/100")
+
+    def test_sector_prompt_omits_score_breakdown_until_keyword_fix(self):
+        # TODO(lot 3) : inverser ce test quand le détail sera réintroduit.
+        user_msg = self._sent_kwargs(_make_sector_result())["messages"][0]["content"]
+        assert "Similarité sémantique" not in user_msg
+        assert "Correspondance mots-clés" not in user_msg
+        assert "Complétude de la structure" not in user_msg
+
+    def test_sector_prompt_priority_advice_targets_existing_content(self):
+        user_msg = self._sent_kwargs(_make_sector_result())["messages"][0]["content"]
+        assert "action concrète sur le contenu existant" in user_msg
+
+    def test_generic_prompt_no_longer_asks_for_keywords_to_incorporate(self):
+        user_msg = self._sent_kwargs(None)["messages"][0]["content"]
+        assert "keywords to incorporate" not in user_msg.lower()
+
+
 class TestClaudeFeedbackInit:
     def test_init_raises_without_api_key(self):
         with patch("src.services.claude_feedback.settings") as mock_settings:

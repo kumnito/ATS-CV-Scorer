@@ -14,10 +14,20 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_SYSTEM_PROMPT = """Tu es un expert en recrutement et optimisation de CV pour le marché français.
+_NO_FABRICATION_RULE = (
+    "Ne suggère jamais d'ajouter une expérience, un projet, un diplôme ou une "
+    "compétence absents du CV. Pour un manque réel, propose uniquement : "
+    "(a) reformuler/mettre en valeur un élément existant, ou "
+    "(b) une action hors CV (formation, projet à réaliser) explicitement "
+    "présentée comme telle."
+)
+
+_SYSTEM_PROMPT = f"""Tu es un expert en recrutement et optimisation de CV pour le marché français.
 Tu fournis des conseils précis, actionnables et bienveillants.
-Réponds toujours en français, quel que soit la langue du CV ou de l'offre.
-Sois direct et spécifique. Formate ta réponse en markdown."""
+Réponds toujours en français, quelle que soit la langue du CV ou de l'offre.
+Sois direct et spécifique. Formate ta réponse en markdown.
+
+RÈGLE ABSOLUE : {_NO_FABRICATION_RULE}"""
 
 
 def _build_sector_block(
@@ -28,7 +38,8 @@ def _build_sector_block(
         "## Profil détecté par l'ATS",
         f"- **Intitulé** : {sector_result.job_title}",
         f"- **Secteur** : {sector_result.sector}",
-        f"- **Confiance** : {sector_result.confidence:.0%}",
+        "- **Confiance de détection du métier (indépendante de l'offre)** : "
+        f"{sector_result.confidence:.0%}",
         "",
     ]
     ko_req = [r for r in criteria_results if r.score == 0 and r.required]
@@ -84,14 +95,18 @@ class ClaudeFeedback:
 
         if sector_result is not None:
             sector_block = _build_sector_block(sector_result, criteria_results or [])
-            user_content = f"""{sector_block}
+            # TODO(lot 3) : réintroduire le détail du score (sémantique / mots-clés /
+            # structure) une fois _extract_jd_keywords corrigé — keyword_match est
+            # aujourd'hui faussé sur les offres FR (mots vides, accents perdus) et
+            # Claude le commenterait.
+            user_content = f"""## Score de compatibilité CV / offre : {scoring_result.overall_score:.0f}/100
+
+{sector_block}
 ## Offre d'emploi
 {job_description[:2000]}
 
-## Compétences détectées
+## Compétences détectées dans le CV
 {", ".join(parsed_cv.skills_flat[:25]) or "aucune"}
-
-## Score de compatibilité : {scoring_result.overall_score:.0f}/100
 
 ## Extrait du CV
 {parsed_cv.raw_text[:2000]}
@@ -103,7 +118,7 @@ Génère un feedback structuré en 3 parties :
 
 **2. POINTS À AMÉLIORER** (basé sur les critères obligatoires non satisfaits — sois précis et actionnable, pas générique)
 
-**3. CONSEIL PRIORITAIRE** (une action concrète à faire MAINTENANT pour ce poste spécifique)
+**3. CONSEIL PRIORITAIRE** (une action concrète sur le contenu existant du CV, à faire MAINTENANT pour ce poste spécifique)
 
 Ton : professionnel, bienveillant, direct. Maximum 250 mots. En français."""
         else:
@@ -133,8 +148,7 @@ Ton : professionnel, bienveillant, direct. Maximum 250 mots. En français."""
 Provide:
 1. A 2-3 sentence fit assessment for this role
 2. Top 5 specific improvements ranked by ATS impact
-3. Critical keywords to incorporate
-4. One structural improvement suggestion"""
+3. One structural improvement suggestion"""
 
         try:
             response = self.client.messages.create(

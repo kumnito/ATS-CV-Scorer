@@ -401,7 +401,6 @@ def _format_sector_detection_html(
         return ""
 
     is_generic = sector_result.profile_id == "non_detecte"
-    pct = int(sector_result.confidence * 100)
 
     if is_forced:
         badge = '<span class="skill-badge" style="background:#eef2ff;color:#4338ca">✏️ Corrigé</span>'
@@ -416,17 +415,21 @@ def _format_sector_detection_html(
             bg, txt, label = "#fef3c7", "#92400e", "Probable"
         else:
             bg, txt, label = "#fee2e2", "#991b1b", "Incertain"
-        badge = f'<span class="skill-badge" style="background:{bg};color:{txt}">{label} · {pct}%</span>'
+        # Pas de pourcentage : la confiance de détection du métier serait lue
+        # à tort comme un score d'adéquation CV/offre.
+        badge = f'<span class="skill-badge" style="background:{bg};color:{txt}">{label}</span>'
 
     icon = "⚠️" if is_generic else "🎯"
 
     alts_html = ""
     if not is_forced and not is_generic and sector_result.confidence < 0.7 and sector_result.alternatives:
         parts = []
-        for alt_id, alt_score in sector_result.alternatives[:3]:
+        # Sans pourcentage, comme le badge : ce sont des scores de détection
+        # du métier, pas d'adéquation CV/offre. L'ordre de la liste suffit.
+        for alt_id, _alt_score in sector_result.alternatives[:3]:
             p = ALL_PROFILES.get(alt_id)
             if p:
-                parts.append(f"{p.job_title} ({int(alt_score * 100)}%)")
+                parts.append(p.job_title)
         if parts:
             alts_html = f'<div class="sector-alternatives">Autres possibilités : {" · ".join(parts)}</div>'
 

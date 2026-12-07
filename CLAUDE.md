@@ -139,7 +139,7 @@ PDF
 
 ## État actuel
 
-- **396 tests, 10 skippés** (PDFs privés `CV_kumnito_two_columns.pdf` et `CV-SIDEBAR.pdf` absents du repo).
+- **396 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`).
 - **Benchmark sectoriel** : détection ≥ 80% sur le corpus de 15 CVs. `make benchmark-sectoriel` génère `tests/fixtures/benchmark_sectoriel.csv`.
 - **Déployé** : HF Spaces `voroman/ats-cv-scorer`, remote `hf`.
 - **Keep-alive HF** : `.github/workflows/keep-alive.yml` — ping de `/` toutes les 6h (le Space `cpu-basic` s'endort après 48h d'inactivité). `workflow_dispatch` pour un ping manuel. Seul workflow du repo — **il n'y a pas de CI GitHub** (tests/lint restent locaux via `make test` / `make lint`). GitHub désactive les workflows `schedule` sur les repos publics après 60 jours sans commit : si le Space s'endort, vérifier d'abord l'onglet Actions.
@@ -150,5 +150,4 @@ PDF
 | Dette | Impact | Effort |
 |---|---|---|
 | Lexiques ESCO snapshot statique | `lexicons_generated.json` + `lexicons_embeddings.npy` versionnés (7 KB + 164 KB) — snapshot à régénérer via `make update-lexicons` quand l'ESCO évolue | Faible — commit + push suffit |
-| 10 tests skippés structurellement | Couverture layout 2 colonnes non régressée en CI | Faible — générer des fixtures synthétiques avec reportlab |
 | France Travail absent de `/find-jobs` API | Orchestrateur API : Adzuna + Jooble seulement | Faible — ajouter `FranceTravailProvider` à `_orchestrator` dans `server.py` |

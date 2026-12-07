@@ -81,6 +81,8 @@ benchmarks/
   measure_scoring.py       — mesures du scoring (lot 2) + jeu FR (--fr-set,
                              --compare, --cost, --kw-explore ; --src-root)
   fetch_offres_fr.py       — offres France Travail → benchmarks/private/ (non suivi)
+  recette_feedback.py      — recette réelle du feedback vérifié (lot 4c, appels facturés,
+                             hors make test ; --dry-run sans appel)
 ```
 
 ## Conventions
@@ -136,17 +138,22 @@ PDF
 
 ## Feedback Claude sectoriel
 
+Depuis 4c : sortie structurée (`messages.parse(output_format=FeedbackReport)`, `claude-sonnet-4-6`, sans appel d'outil forcé ni cache), vérifiée puis rendue en markdown (détail dans la section lot 4). `iter_feedback()` produit les étapes `drafting` / `verifying` / `regenerating` / `done` (messages d'attente de l'UI) ; `generate_result()` → `FeedbackResult` (rapport vérifié, markdown, compteurs) ; `generate_feedback()` → `str` (rétrocompatible). Paramètre `company` : exclu des mots-clés, comme dans le score.
+
 `ClaudeFeedback.generate_feedback()` accepte `sector_result` et `criteria_results` (optionnels, rétrocompatible) :
 
 - Quand fournis : prompt inclut le score CV/offre détaillé (sémantique, mots-clés, mots-clés absents, repères de lecture de l'échelle — `_build_score_block`, aussi dans le prompt générique) + intitulé du CV (`parsed_cv.job_title`) + métier de référence (`sector_result.job_title`, nom du profil — présenté comme catégorie interne, jamais comme intitulé du CV) + critères obligatoires KO (label + evidence) + critères recommandés KO. **Pas de confiance de détection** (indépendante de l'offre, Claude la lisait comme une note ATS). Instructions Claude : 3 parties (POINTS FORTS / POINTS À AMÉLIORER / CONSEIL PRIORITAIRE), max 250 mots.
-- Sans `sector_result` : prompt générique original (comportement pré-Phase F).
+- Sans `sector_result` : même schéma, même vérification, prompt sans bloc secteur (branche générique fusionnée en 4c).
 - `app.py` transmet `sector_result_state` + `quality_report_state.criteria_results` au handler "Analyser cette offre".
 
 ## Vérification des reformulations (lot 4)
 
 **Conception complète, état, mesures et plan de 4c : [`docs/lot4_verification_feedback.md`](docs/lot4_verification_feedback.md)** (à lire avant de reprendre 4c). Cas de recette 4c : `tests/fixtures/feedback_live_ai_engineer_genai.md` (feedback réel du flux actuel sur la fixture synthétique).
 
-Le LLM ne juge plus lui-même si une suggestion est fidèle au CV : un vérificateur déterministe le fait. Livré : 4a (`section_lines`) et 4b (`rewrite_verifier`). **Reste 4c** : sortie structurée de Claude, une régénération en cas de violation, rendu markdown, repère « vérifié automatiquement » dans l'UI, log des violations, `budget_guard`.
+Le LLM ne juge plus lui-même si une suggestion est fidèle au CV : un vérificateur déterministe le fait. Livré : 4a (`section_lines`) et 4b (`rewrite_verifier`), déployés. **4c implémenté en local (commits non poussés), non déployé : recette réelle KO sur les critères 2, 3 et 4** (26,9 % de reformulations retirées, 78,6 % de feedbacks avec une suggestion vérifiée, 0,053 $ en moyenne, régénération dans 93 % des cas, 22 s de latence moyenne). Ajustements proposés et chiffres : section 13 du document de conception.
+
+- **Flux 4c** (`claude_feedback.py`) : CV en lignes numérotées `L07 [projet #1] …` (6 000 caractères), tableau des mots-clés de l'offre avec leur statut (`KeywordEvidence`), compétences par origine → `FeedbackReport` → vérification de chaque élément → **une** régénération (second tour : JSON précédent + violations), comptée dans `budget_guard`, si une violation autre que l'auto-certification reste → suppression de ce qui échoue encore → rendu (mêmes titres, origine des points forts, Avant / Après, « 🎯 À acquérir (hors CV) », repère « ✓ Vérifié automatiquement » posé par le seul vérificateur, pied de page des suggestions retirées, 250 mots). JSON invalide deux fois → `ClaudeServiceError`, jamais de texte libre. Erreur API sur la régénération → quota rendu, premier rapport gardé. Log : `claude_feedback | verify first= final= dropped= regen= …`, codes et compteurs seulement. API : `ScoringResult.feedback` reste un `str`, `feedback_report` (`VerifiedFeedbackReport`) ajouté.
+- **Lignes « prévues »** (`CVLine.status`, déduit du texte par `is_planned`) : tournures complètes de non-réalisation (« non codé(e) », « pas encore », « prévu(e) », « à venir », « in progress »…), jamais « non » / « pas » seuls (« non-régression » reste réalisé). Leurs termes ne comptent jamais comme pratique (origine `planned`) : code `PLANNED_AS_DONE`.
 
 - **`NormalizedCV.section_lines`** : chaque ligne de contenu, avec sa section et son bloc (poste, projet, diplôme). C'est le découpage ligne à ligne du transformer, qui était jeté auparavant. Il couvre 72 à 95 % des mots hors en-tête (médiane 88 %). `sections` reste reconstruit à partir des champs structurés et ne sert pas de preuve. Pour Vision, les lignes sont construites à partir du JSON (`section_lines_from_structured`), et `raw_text` n'est pas modifié.
 - **Origines** : `practice` (experience, projects), `training` (education, certifications), `listed` (skills, languages), `profile` (header, summary), `other` (unknown, intérêts…, jamais compté comme pratique).
@@ -157,13 +164,14 @@ Le LLM ne juge plus lui-même si une suggestion est fidèle au CV : un vérifica
   - `TRAINING_AS_PRACTICE` : terme vu seulement en formation, en liste ou en profil, ajouté à une ligne d'expérience ou de projet (ou terme de formation ou de liste ajouté au profil) ;
   - `CROSS_ENTRY` : terme venant d'un autre poste ou projet ;
   - `ANCHOR_MISMATCH` : lignes citées introuvables, ou « avant » différent de ces lignes ;
-  - `SELF_CERTIFICATION` : la suggestion se dit fidèle ou sans invention.
+  - `PLANNED_AS_DONE` : terme vu seulement sur une ligne « prévue », présenté comme réalisé ;
+  - `SELF_CERTIFICATION` : la suggestion se dit fidèle ou sans invention (y compris « sans rien inventer »). Retirée sans régénération ; les textes sont vérifiés une fois l'auto-certification retirée.
   
   La section cible est déduite des identifiants de ligne, jamais déclarée par le LLM.
 - **Correspondance des termes** : comparaison sans accents ni majuscules, pluriel simple, racines Snowball FR/EN (`snowballstemmer==3.2.1`) **d'au moins 6 lettres**. Des racines plus courtes confondent data/date, rag/ragas et générative/génération (« IA générative » passait pour pratiquée). Contrepartie : évaluation/évaluer ne correspondent plus, ce qui donne un faux blocage, jamais un faux passage. Mots neutres admis sans preuve : `NEUTRAL_WORDS` (liaisons uniquement, aucun verbe de capacité).
 - **Limite connue** : deux mots d'un même bloc recombinés en fausse affirmation ne sont pas détectés.
 - **Critères d'acceptation de la recette réelle (avant tout déploiement de 4c)** :
-  1. les 7 cas bloqués de `tests/test_rewrite_verifier.py` le sont avec le bon code ;
+  1. les 8 cas bloqués de `tests/test_rewrite_verifier.py` (7 + `PLANNED_AS_DONE`) le sont avec le bon code ;
   2. **≤ 20 %** des suggestions retirées après régénération ;
   3. **≥ 80 %** des feedbacks avec au moins une suggestion vérifiée ;
   4. coût réel moyen **≤ 0,05 $** par feedback (`usage` de l'API, régénérations comprises).
@@ -195,7 +203,7 @@ Le LLM ne juge plus lui-même si une suggestion est fidèle au CV : un vérifica
 
 ## État actuel
 
-- **506 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`) ; vérificateur de reformulations couvert par `synth_ai_engineer_genai.pdf` (`generate_ai_engineer_cv.py`).
+- **556 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`) ; vérificateur de reformulations couvert par `synth_ai_engineer_genai.pdf` (`generate_ai_engineer_cv.py`) ; feedback vérifié (4c) couvert par un faux client (`tests/test_claude_feedback.py`).
 - **Benchmark sectoriel** : mesure la **justesse** (secteur détecté ∈ secteurs attendus de `corpus_labels.json`, `non_detecte` = faux), et non le seul taux de détection. Sur 25 CVs : secteur juste 64 % (16/25 ; 71 % EN, 55 % FR), précision parmi les CVs détectés 89 %. Objectif ≥ 80 % non atteint. `make benchmark-sectoriel` génère `tests/fixtures/benchmark_sectoriel.csv`.
 - **Déployé** : HF Spaces `voroman/ats-cv-scorer`, remote `hf`.
 - **Keep-alive HF** : `.github/workflows/keep-alive.yml` — ping de `/` toutes les 6h (le Space `cpu-basic` s'endort après 48h d'inactivité). `workflow_dispatch` pour un ping manuel. Seul workflow du repo — **il n'y a pas de CI GitHub** (tests/lint restent locaux via `make test` / `make lint`). GitHub désactive les workflows `schedule` sur les repos publics après 60 jours sans commit : si le Space s'endort, vérifier d'abord l'onglet Actions.

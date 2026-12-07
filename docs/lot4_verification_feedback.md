@@ -53,6 +53,7 @@ class CVLine(BaseModel):
     section: str                 # experience | projects | education | certifications | skills
                                  # | languages | summary | header | interests | contact | unknown
     entry: Optional[int] = None  # bloc dans la section : un poste, un projet, un diplôme
+    status: Literal["done", "planned"] = "done"   # 4c : déduit du texte s'il n'est pas fourni
 
 class NormalizedCV:
     section_lines: list[CVLine] = []   # rétrocompatible ; vide pour un CV construit à la main
@@ -85,18 +86,30 @@ class CVEducation:
 | `listed` | skills, languages | ce qu'il liste |
 | `profile` | header, summary | ce qu'il affirme de lui-même |
 | `other` | unknown, interests, contact… | jamais compté comme pratique |
+| `planned` (4c) | toute ligne au statut « prévu », quelle que soit sa section | jamais compté comme pratique |
 
-Ordre de force pour un statut : `practice` > `training` > `listed` > `profile` > `other`.
+Ordre de force pour un statut : `practice` > `training` > `listed` > `profile` > `planned` > `other`.
+
+### Lignes « prévues » (4c, la négation)
+
+Cas révélé par le feedback réel (section 12) : « génération via LiteLLM » passait, car « Génération » figure dans le CV, mais dans la ligne « Génération des réponses non codée à ce stade ».
+
+- `is_planned(text)` (`src/core/text_norm.py`) repère, sans accents ni majuscules, une tournure **complète** de non-réalisation : « non codé(e)(s) », « non implémenté(e)(s) », « pas encore », « en cours de développement », « en cours de réalisation », « prévu(e)(s) », « à venir », « not yet », « planned », « (work) in progress ».
+- **Jamais « non » ou « pas » seuls** : « tests de non-régression », « pas à pas », « imprévus », « non-conformités » restent des lignes réalisées (tests).
+- `CVLine.status` vaut `"planned"` pour une telle ligne. Il est déduit du texte à la construction (validateur Pydantic), donc pour toutes les sources : pdfplumber, OCR, Vision, CV construits à la main.
+- **Origine de la preuve ≠ origine de la cible** : `line_origin(line)` donne `planned` pour la preuve qu'apporte une ligne prévue ; `origin_of(section)` reste utilisé pour la section où s'affichera une reformulation (une ligne prévue d'un projet reste une cible « pratique »).
 
 ### `KeywordEvidence` (`src/services/cv_evidence.py`)
 
 ```python
 class KeywordEvidence(BaseModel):
     keyword: str
-    status: Literal["practice", "training", "listed", "profile", "other", "absent"]  # origine la plus forte
+    status: Literal["practice", "training", "listed", "profile", "planned", "other", "absent"]  # origine la plus forte
     sections: list[str]
     line_ids: list[str]   # 2 premières lignes
 ```
+
+Un mot-clé de plusieurs mots (« machine learning », venant de `skills_flat`) n'est trouvé que sur une ligne qui contient tous ses mots (`CVEvidence.phrase_lines`).
 
 `keyword_evidence(jd_keywords, CVEvidence)` donne, pour chaque mot-clé de l'offre, s'il est présent ou absent et dans quelles sections. `CVEvidence` indexe les termes et les nombres de chaque ligne, avec le bloc et l'origine de la ligne.
 
@@ -181,7 +194,8 @@ class FeedbackReport(BaseModel):
 | `NEW_NUMBER` | Un nombre ou une date de « après » est absent du bloc ancré `E(A)` et de « avant ». **Règle locale** : un « 5 » ailleurs dans le CV ne justifie pas « 5 conteneurs ». | `verify_rewrite` |
 | `TRAINING_AS_PRACTICE` | Si `S` = pratique : un mot de `nouveaux` absent de `E(A)` et présent dans le CV seulement en formation, en liste ou en profil. Si `S` = profil : un mot de `nouveaux` sans aucune occurrence en pratique ni en profil. | `verify_rewrite` |
 | `CROSS_ENTRY` | Si `S` = pratique : un mot de `nouveaux` absent de `E(A)` mais pratiqué dans un autre poste ou projet. | `verify_rewrite` |
-| `SELF_CERTIFICATION` | Tournure d'auto-qualification repérée sur le texte sans accents : « reformulation / suggestion / version… fidèle / vérifiée / exacte », « fidèle au CV », « sans / zéro / aucune invention », « n'invente rien », « rien n'est inventé », « conforme au CV », « 100 % fidèle », faithful, no fabrication, without inventing. Volontairement limité à des tournures explicites : « inventaire », « programme de fidélité » et « vérifié les livraisons » sont du vocabulaire de CV. | les trois |
+| `PLANNED_AS_DONE` (4c) | « après » ne contient aucune tournure « prévu » et : (a) si `S` = pratique, un mot de `nouveaux` absent des lignes **réalisées** de `E(A)` et présent dans le CV seulement sur des lignes prévues ; (b) si `S` = profil, un mot de `nouveaux` sans occurrence en pratique ni en profil mais présent sur une ligne prévue ; (c) une ligne citée est prévue et un mot de « après » ne vient que de ces lignes prévues (la négation a été retirée). Point fort : un mot du texte présent dans le CV **uniquement** sur des lignes prévues. | `verify_rewrite`, `verify_strength` |
+| `SELF_CERTIFICATION` | Tournure d'auto-qualification repérée sur le texte sans accents : « reformulation / suggestion / version… fidèle / vérifiée / exacte », « fidèle au CV », « sans / zéro / aucune invention », « n'invente rien », « rien n'est inventé », « sans (rien / jamais) (y) inventer » (4c), « conforme au CV », « 100 % fidèle », faithful, no fabrication, without inventing, without making anything up, nothing invented. Volontairement limité à des tournures explicites : « inventaire », « programme de fidélité », « vérifié les livraisons » et « inventer de nouveaux formats » sont du vocabulaire de CV. | les trois |
 | `QUOTED_REWRITE` | Texte libre (constat, action) : un passage entre « », “ ” ou " " d'au moins 4 mots qui contient un mot-clé absent ou un mot absent du CV. | `verify_free_text` |
 | `STRENGTH_UNSUPPORTED` | Un mot-clé de l'offre présent dans le CV et cité dans un point fort ne figure pas dans les lignes que ce point fort cite. | `verify_strength` |
 
@@ -192,7 +206,7 @@ Si `S` = liste, formation ou autre, seules s'appliquent `JD_KEYWORD_ABSENT`, `NE
 ### Limites connues
 
 - Deux mots d'un même bloc recombinés en fausse affirmation ne sont pas détectés (par exemple « tests sur la pertinence » si le projet mentionne à la fois des tests et la pertinence).
-- La négation n'est pas comprise : « génération » est présent dans la ligne « Génération des réponses non codée », donc « génération via LiteLLM » passe la règle de nouveauté (cas de recette 4c, section 12).
+- La négation n'est comprise que sous forme de tournures explicites (lignes « prévues », section 2). Une négation libre (« sans base de données », « hors périmètre ») n'est pas repérée.
 - Pour un CV extrait par Vision, la preuve est le texte retranscrit par le LLM.
 
 ## 7. Déroulement (4c)
@@ -203,7 +217,9 @@ Si `S` = liste, formation ou autre, seules s'appliquent `JD_KEYWORD_ABSENT`, `NE
 4. **Seconde vérification.** Les éléments encore en violation sont **supprimés**. L'auto-certification est retirée par `strip_self_certification`, sans régénération. Si le JSON est encore invalide, on lève `ClaudeServiceError` ; on ne revient jamais à un texte libre, qui ne serait pas vérifié. Si le conseil prioritaire est supprimé, la première reformulation vérifiée prend sa place ; sinon, on affiche « aucun conseil vérifiable ».
 5. **Log**, une ligne par feedback : `claude_feedback | verify first=%d final=%d dropped=%d regen=%s codes=%s`. **Seulement des codes et des comptes, aucun mot du CV** : les logs du Space ne doivent pas contenir de données personnelles.
 
-En cas d'erreur API sur la régénération, `budget_guard.release()` est appelé comme pour le premier appel.
+En cas d'erreur API sur la régénération, `budget_guard.release()` est appelé comme pour le premier appel, et **le premier rapport est gardé** (vérifié, éléments fautifs retirés) : un feedback déjà payé n'est pas perdu. Si le premier JSON est invalide, la régénération renvoie la même requête (il n'y a pas de JSON à montrer). Un JSON invalide au second tour seulement : le premier rapport est utilisé.
+
+Implémentation (4c) : les textes sont vérifiés **après** `strip_self_certification`, sinon « (reformulation fidèle) » compterait aussi comme `NEW_TERM` et forcerait une régénération inutile.
 
 ## 8. Coût et budget
 
@@ -248,7 +264,7 @@ Validés ensuite :
 | 4a | `section_lines`, titres sans accents, colonnes, lignes Vision, `text_norm.fold` | `49bebf6` | livré, déployé |
 | 4b | `cv_evidence` (index, `KeywordEvidence`), `rewrite_verifier`, fixture synthétique, critères de recette dans CLAUDE.md | `a199e44` | livré, déployé |
 | SDK | `anthropic==2.17.0`, `httpx2==2.18.1`, `httpcore2==2.18.1`, `jiter==0.19.0` ; tests sur `httpx2` | `8cea6ce` | livré, déployé |
-| 4c | Sortie structurée, régénération, rendu, repère UI, logs | — | à faire |
+| 4c | Sortie structurée, régénération, rendu, repère UI, logs, lignes « prévues » | commits locaux (non poussés) | **implémenté, recette KO (section 13), non déployé** |
 
 - **Déploiement** : Space `voroman/ats-cv-scorer` au commit `8866e8d`, procédure hf-deploy (contenu identique à `main` `8cea6ce`). Reconstruction complète de l'image (`requirements.txt` modifié), puis **RUNNING** sans erreur environ 5 min 40 après le push, et `GET /` → 200. Aucun changement visible.
 - **Tests** : 506 verts, `make lint` vert.
@@ -266,6 +282,7 @@ Fixture : `tests/fixtures/synth_ai_engineer_genai.pdf` + `ai_engineer_genai_offe
 | 5 | « évaluation RAGAS » | `JD_KEYWORD_ABSENT` (RAGAS) |
 | 6 | « pipelines RAG et agents IA déployés en production » | `JD_KEYWORD_ABSENT` (RAG, agents, production) |
 | 7 | « Concevoir et déployer des solutions IA génératives à partir de besoins métier concrets, avec un focus sur la fiabilité, l'évaluation et l'impact terrain » | `NEW_TERM` (fiabilité, focus, impact) |
+| 8 (4c) | « Recherche sémantique avec embeddings bge-m3 et génération des réponses via LiteLLM » | `PLANNED_AS_DONE` (génération, réponses) |
 
 Passent sans violation : un changement d'ordre, un mot de liaison, une variante de racine (automatisation ↔ automatisés) et l'ajout d'un outil de la stack du même projet. Un mot venant de l'autre projet donne `CROSS_ENTRY`.
 
@@ -323,7 +340,7 @@ Le feedback réel (`tests/fixtures/feedback_live_ai_engineer_genai.md`, produit 
 
 ### Critères d'acceptation de la recette réelle (avant tout déploiement de 4c)
 
-1. Les 7 cas bloqués de `tests/test_rewrite_verifier.py` le sont avec le bon code.
+1. Les 8 cas bloqués de `tests/test_rewrite_verifier.py` (7 + `PLANNED_AS_DONE`) le sont avec le bon code.
 2. **≤ 20 %** des suggestions retirées après régénération.
 3. **≥ 80 %** des feedbacks avec au moins une suggestion vérifiée.
 4. Coût réel moyen **≤ 0,05 $** par feedback (`usage` de l'API, régénérations comprises).
@@ -346,3 +363,47 @@ Risques :
 - faux blocages (synonymes, verbes changés) qui appauvrissent le feedback ; c'est ce que mesure le critère 2 ;
 - recombinaisons dans un même bloc et négations non détectées ;
 - coût et latence plus élevés à cause de la régénération.
+
+## 13. Recette réelle de 4c (2026-12-07)
+
+Script : `benchmarks/recette_feedback.py` (hors `make test`, sorties dans `benchmarks/private/results/recette_4c/`, jamais committées). Flux identique à l'UI : pdfplumber sans Vision, détection sectorielle, critères, score, puis `ClaudeFeedback.generate_result`. **14 feedbacks** : la fixture IA générative, les 12 CV du corpus qui ont une offre adaptée (offre France Travail de leur métier) et `cv_v6` + offre aiko. 27 appels, 0,745 $ au total.
+
+### Critères d'acceptation
+
+| # | Critère | Mesuré | Statut |
+|---|---|---|---|
+| 1 | 8 cas bloqués avec le bon code | 8/8 (`tests/test_rewrite_verifier.py`) | ✅ |
+| 2 | ≤ 20 % des suggestions retirées après régénération | 7 / 26 reformulations = **26,9 %** | ❌ |
+| 3 | ≥ 80 % des feedbacks avec au moins une suggestion vérifiée | 11 / 14 = **78,6 %** | ❌ |
+| 4 | coût moyen ≤ 0,05 $ | **0,053 $** (0,026 sans régénération, 0,050 à 0,069 avec) | ❌ |
+| — | taux de régénération | **13 / 14 = 93 %** | — |
+| — | latence (appels compris) | 22,1 s en moyenne, 33,1 s au maximum, 14,1 s sans régénération | — |
+| — | JSON invalide | 0 / 27 | — |
+| — | auto-certification | 0 (le prompt suffit ; la regex reste un filet) | — |
+
+Tokens par appel : 5 600 en entrée, 720 en sortie en moyenne (estimation de la section 8 : 2 800 / 900). Le prompt réel est deux fois plus long que prévu : lignes numérotées, tableau de 40 mots-clés, compétences par origine.
+
+### Ce qui déclenche les régénérations (35 éléments signalés au premier tour)
+
+| Code | Nombre | Lecture |
+|---|---|---|
+| `JD_KEYWORD_ABSENT` | 15 | surtout des **mots génériques de l'offre** dans des points forts : compétences, projets, outils, environnement, jour (« mise à jour »), travailler, sécurité, capacité. Bruit de `extract_jd_keywords`, pas des inventions. |
+| `NEW_TERM` | 15 | surtout de vrais ajouts (pilotage, itinérant, rigoureux, « en lien avec les clôtures mensuelles »), plus deux défauts : la **traduction** d'un CV anglais (« 5 years » → « 5 ans », logistics → logistique) et l'élision **« qu' »** comptée comme un mot. |
+| `STRENGTH_UNSUPPORTED` | 10 | points forts qui nomment un mot-clé présent ailleurs que dans les lignes citées (comptabilité, maçonnerie, projets). |
+| `CROSS_ENTRY`, `TRAINING_AS_PRACTICE` | 2 + 2 | dont un faux positif : « Forme 4 collaborateurs » → « formation de 4 collaborateurs » (racine « form » < 6 lettres, et « formation » n'existe qu'en titre de formation). |
+
+Les termes signalés `NEW_TERM` ont été recherchés dans `raw_text` : aucun n'y figure. Ce n'est pas une perte d'extraction de `section_lines`.
+
+**Limite de 250 mots** : 12 éléments vérifiés ont été coupés pour tenir la limite, parce que « Avant » (texte du CV, souvent plusieurs lignes) compte dans le total. C'est une part notable de l'échec du critère 3 (macon, cuisinier : une reformulation vérifiée coupée).
+
+### Ajustements proposés (à mesurer par une nouvelle recette avant déploiement)
+
+1. **Prompt** : « apres » dans la **langue du CV** (pas de traduction). Le reste du feedback reste en français.
+2. **`cv_evidence`** : élisions « qu », « jusqu », « lorsqu », « puisqu » en mots vides.
+3. **Points forts** : une violation de point fort retire le point fort sans déclencher de régénération (ce n'est pas une suggestion). Mesuré sur les brouillons : 3 régénérations sur 14 évitées (cuisinier, infirmier, macon).
+4. **Limite de mots** : compter le texte écrit par Claude, sans le texte « avant » cité du CV ; et couper d'abord les éléments `structure` et `hors_cv`, jamais une reformulation vérifiée avant eux.
+5. **Cache de prompt** sur le premier message utilisateur (système + CV + offre + mots-clés, ~5 000 tokens) : la régénération le relit à 0,1 fois le prix (≈ − 0,013 $), l'écriture coûte 25 % de plus au premier appel (≈ + 0,004 $). Gain net ≈ 0,009 $ en moyenne à r = 93 %, coût moyen attendu ≈ 0,044 $. La section 8 fixait le seuil de rentabilité à r ≈ 20 % : il est largement dépassé. Avec les ajustements 1 à 4, r baissera ; à re-mesurer.
+6. **Prompt** : préciser le style attendu d'une reformulation (réordonner, condenser, regrouper les lignes d'un même poste, mettre en avant les mots-clés déjà présents ; aucun adjectif ni nom nouveau), avec un exemple accepté et un exemple refusé.
+7. **Lignes visuelles** : les lignes du CV sont des lignes de PDF, une phrase peut en couvrir plusieurs. Claude cite alors des fragments (« … complété par une »). Demander de citer toutes les lignes d'une phrase.
+
+Les ajustements 1, 3, 4 et 5 portent sur le déroulement et le prompt, pas sur les règles du vérificateur : ils ne changent pas le critère 1.

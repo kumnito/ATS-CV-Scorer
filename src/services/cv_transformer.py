@@ -29,10 +29,12 @@ from src.core.schemas import (
     CVEducation,
     CVExperience,
     CVHeader,
+    CVLine,
     CVProject,
     CVSkills,
     NormalizedCV,
 )
+from src.core.text_norm import fold
 from src.services.semantic_skill_matcher import match_semantic_skills
 from src.services.vision_extractor import VisionExtractor, build_raw_text, richness_score
 
@@ -354,7 +356,9 @@ class CVTransformer:
 
         raw_text = _lines_to_raw_text(lines)
         body_size = _estimate_body_size(lines)
-        section_map = self._split_into_sections(lines, body_size)
+        assigned = self._assign_sections(lines, body_size)
+        section_map = _group_by_section(assigned)
+        section_lines = _build_section_lines(assigned, body_size)
 
         # On two-column CVs, the left-column-first linearization can push
         # right-column header fragments (name, title) into non-header sections
@@ -416,6 +420,7 @@ class CVTransformer:
             projects=projects,
             languages=languages,
             raw_text=raw_text,
+            section_lines=section_lines,
             layout_detected=layout_info.layout_type,
             word_count=word_count,
             extraction_method=extraction_method,
@@ -456,7 +461,9 @@ class CVTransformer:
         ]
 
         raw_text = _lines_to_raw_text(lines)
-        section_map = self._split_into_sections(lines, body_size=12.0)
+        assigned = self._assign_sections(lines, body_size=12.0)
+        section_map = _group_by_section(assigned)
+        section_lines = _build_section_lines(assigned, body_size=12.0)
 
         header = self._parse_header(section_map.get("header", []))
         if not header.location:
@@ -494,6 +501,7 @@ class CVTransformer:
             projects=projects,
             languages=languages,
             raw_text=raw_text,
+            section_lines=section_lines,
             layout_detected="single_column",
             word_count=word_count,
             extraction_method=extraction_method,
@@ -631,25 +639,37 @@ class CVTransformer:
     # Step 4 — Detect section boundaries by typography + text patterns
     # ------------------------------------------------------------------
 
-    def _split_into_sections(
+    def _assign_sections(
         self, lines: list[_Line], body_size: float
-    ) -> dict[str, list[_Line]]:
-        buckets: dict[str, list[_Line]] = {"header": []}
+    ) -> list[tuple[_Line, Optional[str]]]:
+        """Tag each line with its section; section headings are tagged None.
+
+        Two-column CVs are linearised left column first, then right column.
+        Each column resumes its own last section: a right column that does
+        not open on a recognised heading used to inherit the last section of
+        the left column (e.g. sidebar skills read as education, or the name
+        and title read as experience). It now starts as "unknown".
+        """
+        assigned: list[tuple[_Line, Optional[str]]] = []
         current = "header"
+        column_current: dict[str, str] = {}
+        last_column: Optional[str] = None
 
         for line in lines:
-            if not line.text.strip():
-                buckets.setdefault(current, []).append(line)
-                continue
-            if _is_section_header(line, body_size):
+            if line.column in ("left", "right"):
+                if last_column is not None and line.column != last_column:
+                    column_current[last_column] = current
+                    current = column_current.get(line.column, "unknown")
+                last_column = line.column
+            if line.text.strip() and _is_section_header(line, body_size):
                 matched = _match_section_name(line.text)
                 if matched:
                     current = matched
-                    buckets.setdefault(current, [])
+                    assigned.append((line, None))
                     continue
-            buckets.setdefault(current, []).append(line)
+            assigned.append((line, current))
 
-        return {k: v for k, v in buckets.items() if any(ln.text.strip() for ln in v)}
+        return assigned
 
     # ------------------------------------------------------------------
     # Step 5 — Parse each section into structured objects
@@ -894,11 +914,110 @@ def _is_section_header(line: _Line, body_size: float) -> bool:
 
 
 def _match_section_name(text: str) -> Optional[str]:
-    normalized = text.lower().rstrip(":").strip()
+    # Accent-insensitive: "COMPETENCES" or "CENTRES D'INTERETS" (no accents)
+    # used to go unrecognised, and their content stayed in the previous
+    # section — a skills list read as projects.
+    normalized = fold(text).rstrip(":").strip()
     for section, pattern in SECTION_HEADERS.items():
-        if re.match(pattern, normalized, re.IGNORECASE):
+        if re.match(fold(pattern), normalized, re.IGNORECASE):
             return section
     return None
+
+
+def _group_by_section(
+    assigned: list[tuple[_Line, Optional[str]]],
+) -> dict[str, list[_Line]]:
+    buckets: dict[str, list[_Line]] = {"header": []}
+    for line, section in assigned:
+        if section is None:
+            continue
+        buckets.setdefault(section, []).append(line)
+    return {k: v for k, v in buckets.items() if any(ln.text.strip() for ln in v)}
+
+
+def _starts_upper(text: str) -> bool:
+    return bool(text) and (text[0].isupper() or text[0].isdigit())
+
+
+def _build_section_lines(
+    assigned: list[tuple[_Line, Optional[str]]], body_size: float
+) -> list[CVLine]:
+    """Number the content lines and split each section into entries.
+
+    An entry (a job, a project, a degree) starts at:
+      - the first line of the section, or the first line after a blank line;
+      - a date line when the current entry already has one — the short
+        title/company lines just above it move with it;
+      - a bold line once the current entry has bullets;
+      - a short capitalised line, not ending with a period, followed by a
+        bullet, once the current entry has bullets (project titles in plain
+        text).
+    A line continuing the previous one (which ends with "," or a dash) never
+    starts an entry.
+    """
+    items: list[dict] = []
+    state: dict[str, dict] = {}
+    content = [(ln, sec) for ln, sec in assigned if sec is not None]
+
+    for i, (line, section) in enumerate(content):
+        t = line.text.strip()
+        st = state.setdefault(
+            section, {"entry": -1, "has_date": False, "has_bullet": False, "blank": False}
+        )
+        if not t:
+            st["blank"] = True
+            continue
+        bullet = _is_bullet(t)
+        is_date = _contains_date(t) and not bullet and len(t) < 100
+        next_is_bullet = next(
+            (_is_bullet(n.text.strip()) for n, sec in content[i + 1:] if n.text.strip() and sec == section),
+            False,
+        )
+        prev_text = next((it["text"] for it in reversed(items) if it["section"] == section), "")
+        # A line wrapped from the previous one: "2019 -" / "2021", "... and" / "scikit-learn".
+        continued = prev_text.endswith((",", "-", "–", "—"))
+        new_entry = (
+            st["entry"] < 0
+            or st["blank"]
+            or (is_date and st["has_date"] and not continued)
+            or (not bullet and st["has_bullet"] and line.is_bold and len(t) < 80
+                and line.max_size >= body_size * 0.95)
+            or (not bullet and st["has_bullet"] and next_is_bullet and len(t) < 80
+                and t[0].isupper() and not t.endswith(".") and not continued)
+        )
+        if new_entry and st["entry"] >= 0:
+            st["entry"] += 1
+            st["has_date"] = st["has_bullet"] = False
+            if is_date:
+                # Title / company lines written just above the date belong
+                # to the new entry, not to the previous one.
+                moved = 0
+                for prev in reversed(items):
+                    if (
+                        prev["section"] != section
+                        or prev["entry"] != st["entry"] - 1
+                        or prev["bullet"]
+                        or prev["date"]
+                        or not _starts_upper(prev["text"])
+                        or len(prev["text"]) >= 80
+                        or moved >= 2
+                    ):
+                        break
+                    prev["entry"] = st["entry"]
+                    moved += 1
+        elif st["entry"] < 0:
+            st["entry"] = 0
+        st["blank"] = False
+        st["has_date"] = st["has_date"] or is_date
+        st["has_bullet"] = st["has_bullet"] or bullet
+        items.append(
+            {"text": t, "section": section, "entry": st["entry"], "bullet": bullet, "date": is_date}
+        )
+
+    return [
+        CVLine(id=f"L{n:02d}", text=it["text"], section=it["section"], entry=it["entry"])
+        for n, it in enumerate(items, start=1)
+    ]
 
 
 def _first_match(pattern: re.Pattern, text: str) -> Optional[str]:

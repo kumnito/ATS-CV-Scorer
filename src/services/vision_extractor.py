@@ -15,6 +15,7 @@ import anthropic
 
 from src.core.config import settings
 from src.core.schemas import NormalizedCV
+from src.services.cv_evidence import section_lines_from_structured
 
 logger = logging.getLogger(__name__)
 
@@ -72,15 +73,18 @@ class VisionExtractor:
             '"experience": [{"title": null, "company": null, "date_start": null, '
             '"date_end": null, "is_current": false, "bullets": []}], '
             '"education": [{"degree": "", "school": "", "date_start": null, '
-            '"date_end": null, "is_current": false}], '
-            '"projects": [], "languages": []}\n\n'
+            '"date_end": null, "is_current": false, "details": []}], '
+            '"projects": [{"name": "", "description": null, "stack": [], "metrics": []}], '
+            '"languages": []}\n\n'
             "Instructions importantes :\n"
             "- skills : inclure TOUS les outils visibles, y compris ceux mentionnés "
             "dans les sections formation/éducation (ex. XGBoost, FastAPI, Docker appris en formation "
             "→ les mettre dans skills, pas seulement dans education).\n"
             "- experience.bullets : retranscrire chaque point de manière complète.\n"
-            "- education : inclure TOUTES les formations, certifications et MOOCs visibles.\n"
+            "- education : inclure TOUTES les formations, certifications et MOOCs visibles ; "
+            "details = chaque ligne de contenu sous la formation (modules, outils), recopiée telle quelle.\n"
             "- projects : inclure les projets avec stack technique et métriques si présents.\n"
+            "- Recopier le texte du CV mot pour mot, sans reformuler.\n"
             "- languages : liste de strings simples (ex. [\"Français\", \"Anglais\"])."
         )
 
@@ -182,8 +186,48 @@ class VisionExtractor:
             return result
 
         data["languages"] = _flatten_str_list(data.get("languages"))
+        data["projects"] = _normalize_projects(data.get("projects"))
+        for edu in data.get("education") or []:
+            if isinstance(edu, dict):
+                edu["details"] = _as_str_list(edu.get("details"))
 
-        return NormalizedCV.model_validate(data)
+        cv = NormalizedCV.model_validate(data)
+        return cv.model_copy(update={"section_lines": section_lines_from_structured(cv)})
+
+
+def _as_str_list(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, list):
+        return [str(v) for v in value if v is not None and str(v).strip()]
+    return []
+
+
+def _normalize_projects(projects: object) -> list[dict]:
+    """Coerce Vision project entries to the CVProject shape.
+
+    Claude may return a project as a bare string, or a description as a list
+    of bullets: either used to fail NormalizedCV validation.
+    """
+    out: list[dict] = []
+    for proj in projects if isinstance(projects, list) else []:
+        if isinstance(proj, str):
+            if proj.strip():
+                out.append({"name": proj.strip()})
+            continue
+        if not isinstance(proj, dict):
+            continue
+        desc = proj.get("description")
+        if isinstance(desc, list):
+            desc = " ".join(_as_str_list(desc)) or None
+        out.append({
+            "name": str(proj.get("name") or "").strip(),
+            "description": desc if isinstance(desc, str) and desc.strip() else None,
+            "stack": _as_str_list(proj.get("stack")),
+            "url": proj.get("url") if isinstance(proj.get("url"), str) else None,
+            "metrics": _as_str_list(proj.get("metrics")),
+        })
+    return out
 
 
 def build_raw_text(cv: NormalizedCV) -> str:

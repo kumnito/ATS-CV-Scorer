@@ -52,6 +52,8 @@ class CVEducation(BaseModel):
     duration_months: Optional[int] = None
     is_current: bool = False
     skills: list[str] = Field(default_factory=list)
+    # Course content / tools listed under the entry (Vision LLM extraction).
+    details: list[str] = Field(default_factory=list)
 
 
 class CVProject(BaseModel):
@@ -60,6 +62,20 @@ class CVProject(BaseModel):
     stack: list[str] = Field(default_factory=list)
     url: Optional[str] = None
     metrics: list[str] = Field(default_factory=list)
+
+
+class CVLine(BaseModel):
+    """One content line of the CV with the section it was read in.
+
+    Evidence base for the rewrite verifier: a term "practiced" in the CV must
+    sit on an experience/projects line, not only in education or a skills
+    list. Section headings are not lines.
+    """
+
+    id: str                       # "L07", stable within one extraction
+    text: str
+    section: str                  # experience | projects | education | ... | unknown
+    entry: Optional[int] = None   # block index within the section (job, project, degree)
 
 
 class NormalizedCV(BaseModel):
@@ -75,6 +91,10 @@ class NormalizedCV(BaseModel):
     word_count: int = 0
     extraction_method: str = "pdfplumber"   # "pdfplumber" | "ocr" | "vision_llm"
     extraction_confidence: float = 1.0       # 0.0 – 1.0
+    # Every content line in reading order, tagged with its section (lot 4).
+    # Unlike `sections` (rebuilt from the parsed fields, lossy), it keeps the
+    # full text of each section. Empty for CVs built by hand.
+    section_lines: list[CVLine] = Field(default_factory=list)
 
     # Champs enrichis par NLPPipeline.parse_normalized() — résolution des
     # valeurs (titre, localisation, secteur...) via fallback regex/NER/spaCy

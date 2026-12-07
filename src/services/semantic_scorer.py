@@ -1,5 +1,4 @@
 import re
-import unicodedata
 from collections import Counter
 
 import numpy as np
@@ -9,6 +8,7 @@ from spacy.lang.en.stop_words import STOP_WORDS as EN_STOP_WORDS
 from spacy.lang.fr.stop_words import STOP_WORDS as FR_STOP_WORDS
 
 from src.core.schemas import NormalizedCV, ScoreBreakdown, ScoringResult
+from src.core.text_norm import fold
 
 # Keyword extraction (lot 3, H3). Words are compared accent- and case-folded
 # ("Développeur" == "developpeur"), so the stop lists are folded too.
@@ -49,13 +49,7 @@ _CV_MAX_CHUNKS: int | None = 1  # None = every window of the CV
 _ENCODE_BATCH_SIZE = 32
 
 
-def _fold(text: str) -> str:
-    """Casefold and strip diacritics: "Développeur" → "developpeur"."""
-    return "".join(
-        c
-        for c in unicodedata.normalize("NFKD", text.casefold())
-        if not unicodedata.combining(c)
-    )
+_fold = fold
 
 
 _STOP_WORDS = {_fold(w) for w in FR_STOP_WORDS | EN_STOP_WORDS} | _JOB_AD_STOP_WORDS

@@ -29,6 +29,7 @@ from src.core.schemas import (
     StrengthItem,
 )
 from src.services import claude_feedback
+from src.services.cv_evidence import CVEvidence
 from src.services.claude_feedback import ClaudeBudgetExceeded, ClaudeFeedback, ClaudeServiceError
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -107,7 +108,7 @@ def _report(
         ],
         points_a_ameliorer=[
             ImprovementItem(type="reformulation", constat="Ordonne la ligne de tests autour de l'API.", reformulation=rewrite),
-            ImprovementItem(type="hors_cv", constat="L'offre demande RAG et RAGAS, absents du CV.",
+            ImprovementItem(type="hors_cv", mots_cles=["RAG", "RAGAS"], constat="L'offre demande RAG et RAGAS.",
                             action="Réaliser un projet RAG évalué avec RAGAS."),
             ImprovementItem(type="structure", constat="Place les projets avant la formation."),
         ],
@@ -373,7 +374,9 @@ class TestRendering:
         assert "**Après :** « 396 tests automatisés (pytest) pour l'API FastAPI et l'interface Gradio »" in md
         assert md.count("✓ _Vérifié automatiquement : n'ajoute aucun terme, chiffre ou outil absent") == 2
         assert "**🎯 À acquérir (hors CV)**" in md
-        assert "- L'offre demande RAG et RAGAS, absents du CV. → Réaliser un projet RAG évalué avec RAGAS." in md
+        # hors_cv: the finding is the system's facts, Claude's constat is not shown.
+        assert "- « RAG » : absent du CV ; « RAGAS » : absent du CV → Réaliser un projet RAG évalué avec RAGAS." in md
+        assert "L'offre demande RAG et RAGAS." not in md
         assert "- Place les projets avant la formation." in md
 
     def test_badge_only_on_rewrites_that_passed(self):
@@ -390,21 +393,46 @@ class TestRendering:
         assert result.stats.trimmed == 0
         assert claude_feedback._display_words(result.report) < 100
 
-    def test_structure_and_off_cv_items_are_cut_before_verified_rewrites(self):
-        long = "Place les projets avant la formation et détaille chaque projet " * 12
-        report = _report()
+    def test_word_limit_cut_order(self):
+        """Kept: advice, first strength, off-CV actions, rewrites, other strengths, structure."""
+        long = "Place les projets avant la formation et détaille chaque projet " * 6  # 60 words
+        report = _report(strengths=[
+            StrengthItem(texte="Projet de scoring sémantique avec MiniLM et API FastAPI " * 4, lignes=["L05", "L06"]),
+            StrengthItem(texte="Formation MLOps couvrant Docker et Prometheus " * 6, lignes=["L12"]),
+        ])
         report.points_a_ameliorer = [
-            ImprovementItem(type="reformulation", constat="Ordonne la ligne de tests.", reformulation=GOOD_RW),
+            ImprovementItem(type="reformulation", constat=long * 3, reformulation=GOOD_RW),
             ImprovementItem(type="structure", constat=long),
-            ImprovementItem(type="hors_cv", constat=long, action="Réaliser un projet RAG."),
+            ImprovementItem(type="hors_cv", mots_cles=["RAG"], action="Réaliser un projet RAG évalué. " * 8),
             ImprovementItem(type="structure", constat=long),
         ]
         result, _ = _run([_response(report)])
-        kinds = [it.type for it in result.report.points_a_ameliorer]
-        # Both structure items go first; then the text fits.
-        assert kinds == ["reformulation", "hors_cv"]
-        assert result.stats.trimmed == 2
-        assert result.stats.rewrites_verified == 2
+        r = result.report
+        # Both structure items, then the second strength, then the rewrite go first.
+        assert [it.type for it in r.points_a_ameliorer] == ["hors_cv"]
+        assert len(r.points_forts) == 1 and r.conseil_prioritaire is not None
+        assert r.elements_non_affiches == result.stats.trimmed == 4
+        assert claude_feedback._display_words(r) <= 250
+        assert result.markdown.rstrip().endswith("_4 éléments non affichés (limite de longueur)._")
+
+    def test_section_2_cut_for_length_never_says_nothing_verifiable(self):
+        long = "Place les projets avant la formation et détaille chaque projet " * 24
+        report = _report()
+        report.points_a_ameliorer = [ImprovementItem(type="structure", constat=long)]
+        result, _ = _run([_response(report)])
+        md = result.markdown
+        assert "Aucun point à améliorer vérifiable" not in md
+        section_2 = md.split("### ⚠️ 2. POINTS À AMÉLIORER")[1].split("### 📌")[0]
+        assert "_1 élément non affiché (limite de longueur)._" in section_2
+        assert md.count("non affiché") == 1
+
+    def test_priority_advice_repeating_a_rewrite_is_shown_once(self):
+        report = _report(rewrite=GOOD_RW, advice=GOOD_RW.model_copy(update={"lignes": ["6"]}))
+        result, _ = _run([_response(report)])
+        assert [it.type for it in result.report.points_a_ameliorer] == ["hors_cv", "structure"]
+        assert result.stats.duplicates_removed == 1
+        assert result.markdown.count("**Après :** « 396 tests automatisés (pytest)") == 1
+        assert result.report.suggestions_retirees == 0
 
     def test_displayed_text_is_at_most_250_words(self):
         long = "Ordonne la ligne de tests autour de l'API " * 12
@@ -549,6 +577,64 @@ class TestPrompt:
         assert "Mots-clés de l'offre absents du CV : kubernetes" in msg
         assert "80/100" not in msg
         assert f"à partir de {claude_feedback.MATCH_SCORE_MIN:g}" in msg
+
+
+# ── Facts come from the system (lot 4c-bis) ──────────────────────────────────
+
+
+class TestSystemFacts:
+    def test_off_cv_finding_is_written_by_the_system(self):
+        """Non-regression of cv_v6 × aiko: Claude said LLM was only listed, it is in a project."""
+        report = _report()
+        report.points_a_ameliorer[1] = ImprovementItem(
+            type="hors_cv",
+            mots_cles=["RAG", "LLM", "Docker"],
+            constat="Les mots-clés RAG, LLM et Docker ne sont présents qu'en liste de compétences ou en profil.",
+            action="Développe un projet RAG documenté.",
+        )
+        result, _ = _run([_response(report)])
+        md = result.markdown
+        assert ("- « RAG » : absent du CV ; « LLM » : présent en projet et dans le profil ; "
+                "« Docker » : seulement en formation et en liste de compétences → Développe un projet RAG documenté.") in md
+        assert "ne sont présents qu'en" not in md
+        item = next(it for it in result.report.points_a_ameliorer if it.type == "hors_cv")
+        assert item.constat == "" and item.faits[1] == "« LLM » : présent en projet et dans le profil"
+
+    def test_planned_keyword_fact(self):
+        facts = claude_feedback.keyword_facts(["génération"], CVEvidence.from_cv(_make_parsed_cv()))
+        assert facts == ["« génération » : seulement sur une ligne prévue, non réalisée (en projet)"]
+
+    def test_presence_claims_in_claude_text_are_stripped(self):
+        report = _report(advice_constat="Mets en avant la recherche sémantique. RAG n'apparaît nulle part dans ton CV.")
+        report.points_a_ameliorer[0] = report.points_a_ameliorer[0].model_copy(update={
+            "constat": "Docker n'est cité qu'en formation. Ordonne la ligne de tests autour de l'API.",
+            "mots_cles": ["pytest"],
+        })
+        result, client = _run([_response(report)])
+        md = result.markdown
+        assert client.messages.parse.call_count == 1  # stripped, no regeneration
+        assert "n'apparaît nulle part" not in md and "qu'en formation" not in md
+        assert "- Ordonne la ligne de tests autour de l'API." in md
+        assert "Mets en avant la recherche sémantique." in md
+        assert "  - _Mots-clés de l'offre : « pytest » : présent en projet et en liste de compétences_" in md
+        assert result.stats.presence_claims_stripped == 2
+
+    def test_instructions_leave_keyword_presence_to_the_tool(self):
+        msg = TestPrompt()._msg()
+        assert "n'écris jamais toi-même dans « constat » ou « action » qu'un mot-clé est présent" in msg
+        assert "« constat » vide" in msg
+        assert "Un « apres » garde tous les mots-clés de l'offre présents dans son « avant »" in msg
+
+    def test_keyword_dropped_forces_regeneration_with_word_limit_reminder(self):
+        # "IA générative" (L02) is in the offer: dropping it is a violation.
+        dropped = RewriteItem(lignes=["L02"], avant=_LINES[1][1], apres="AI Engineer")
+        result, client = _run([_response(_report(advice=dropped)), _response(_report())])
+        assert client.messages.parse.call_count == 2
+        request = client.messages.parse.call_args_list[1].kwargs["messages"][2]["content"]
+        assert "conseil_prioritaire : KEYWORD_DROPPED" in request
+        assert "générative" in request
+        assert "200 mots au plus, sans compter « avant »" in request
+        assert result.report.suggestions_retirees == 0
 
 
 # ── Budget and errors ────────────────────────────────────────────────────────

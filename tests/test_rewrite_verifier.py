@@ -19,6 +19,7 @@ from src.services.rewrite_verifier import (
     Rewrite,
     ViolationCode,
     find_self_certification,
+    strip_presence_claims,
     strip_self_certification,
     verify_free_text,
     verify_rewrite,
@@ -397,3 +398,54 @@ def _ev(*texts: str) -> CVEvidence:
 )
 def test_term_matching(cv_word, word, same):
     assert _ev(cv_word).has(term(word)) is same
+
+
+# ── KEYWORD_DROPPED (lot 4c-bis) ─────────────────────────────────────────────
+
+
+def test_rewrite_dropping_an_offer_keyword_is_blocked(evidence, jd_keywords):
+    """cv_v6 × aiko: "Application IA générative" removed by a reordering."""
+    rw = _rewrite(evidence, ["AI Engineer — IA"], "AI Engineer")
+    codes = _by_code(verify_rewrite(rw, evidence, jd_keywords))
+    assert codes == {ViolationCode.KEYWORD_DROPPED: {"generative"}}
+
+
+def test_rewrite_keeping_offer_keywords_in_another_order_passes(evidence, jd_keywords):
+    rw = _rewrite(evidence, ["AI Engineer — IA"], "IA générative — AI Engineer")
+    assert verify_rewrite(rw, evidence, jd_keywords) == []
+
+
+def test_rewrite_dropping_a_word_that_is_not_an_offer_keyword_passes(evidence, jd_keywords):
+    rw = _rewrite(evidence, ["Recherche sémantique avec embeddings"], "Recherche sémantique avec embeddings bge-m3")
+    assert verify_rewrite(rw, evidence, jd_keywords) == []
+
+
+# ── Presence claims (lot 4c-bis) ─────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Les mots-clés RAG et agents ne sont présents qu'en liste de compétences ou en profil.",
+        "RAG est absent du CV.",
+        "Docker n'apparaît que dans ta formation.",
+        "LangChain figure seulement dans la liste de compétences.",
+        "Les agents ne figurent nulle part dans le CV.",
+        "Le RAG n'est jamais rattaché à un projet.",
+    ],
+)
+def test_presence_claims_about_offer_keywords_are_removed(jd_keywords, text):
+    kept, removed = strip_presence_claims(text + " Mets en avant tes projets.", jd_keywords)
+    assert (kept, removed) == ("Mets en avant tes projets.", 1)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Place le projet RAG en tête pour répondre à l'offre.",  # keyword, no presence claim
+        "Cette ligne n'apparaît pas assez tôt dans le CV.",  # presence claim, no keyword
+        "Le CV est trop court : détaille tes missions.",
+    ],
+)
+def test_other_sentences_are_kept(jd_keywords, text):
+    assert strip_presence_claims(text, jd_keywords) == (text, 0)

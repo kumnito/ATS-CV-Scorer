@@ -17,6 +17,8 @@ rejected when its "after" text:
                         that is not the text of those lines;
   PLANNED_AS_DONE       presents as done a term the CV only shows on a line
                         that says it is not done yet ("non codée", "prévu");
+  KEYWORD_DROPPED       removes an offer keyword that its "before" text holds
+                        (lot 4c-bis: "Application IA générative" dropped);
   SELF_CERTIFICATION    calls itself faithful / verified / invention-free.
 
 Free text (findings, actions) is checked for SELF_CERTIFICATION and for
@@ -46,6 +48,7 @@ class ViolationCode(StrEnum):
     TRAINING_AS_PRACTICE = "TRAINING_AS_PRACTICE"
     CROSS_ENTRY = "CROSS_ENTRY"
     PLANNED_AS_DONE = "PLANNED_AS_DONE"
+    KEYWORD_DROPPED = "KEYWORD_DROPPED"
     SELF_CERTIFICATION = "SELF_CERTIFICATION"
     QUOTED_REWRITE = "QUOTED_REWRITE"
     STRENGTH_UNSUPPORTED = "STRENGTH_UNSUPPORTED"
@@ -64,6 +67,7 @@ _MESSAGES = {
     ViolationCode.PLANNED_AS_DONE: (
         "termes que le CV présente comme prévus ou non réalisés, présentés comme réalisés"
     ),
+    ViolationCode.KEYWORD_DROPPED: "mots-clés de l'offre présents dans « avant » et retirés de « après »",
     ViolationCode.SELF_CERTIFICATION: "auto-qualification de la suggestion (fidèle, vérifiée…)",
     ViolationCode.QUOTED_REWRITE: "texte cité contenant des termes absents du CV",
     ViolationCode.STRENGTH_UNSUPPORTED: "mots-clés non présents dans les lignes citées",
@@ -144,6 +148,43 @@ def strip_self_certification(text: str) -> str:
     return " ".join(kept_sentences).strip()
 
 
+# ── Presence claims (lot 4c-bis) ─────────────────────────────────────────────
+#
+# Whether an offer keyword is in the CV is a fact the system displays, from
+# KeywordEvidence. Claude wrote "LLM is only in the skills list" while four
+# project lines name it. A sentence of Claude's text that names an offer
+# keyword together with an absence or restriction marker is removed, like
+# self-certification: no regeneration. Explicit markers only; a looser claim
+# ("sans les ancrer") is not caught.
+
+_PRESENCE_CLAIM_RE = re.compile(
+    r"\babsente?s?\b|\bn'?\s*appara\w*|\bne\s+figuren?t?\s+(?:pas|nulle|jamais)"
+    r"|\bne\s+(?:sont|est)\s+(?:pas\s+)?(?:present|mentionne|cite)\w*\s+(?:qu|nulle|dans)"
+    r"|\bnulle\s+part\b|\b(?:seulement|uniquement)\s+(?:en|dans|comme|cite|liste|mentionne)"
+    r"|\bqu'?\s*en\s+(?:liste|profil|formation|competences?)\b"
+    r"|\bjamais\s+(?:rattache|cite|mentionne|demontre|associe|relie)\w*"
+    r"|\baucune?\s+(?:mention|trace|occurrence)\b|\bne\s+mentionne\s+(?:pas|jamais|nulle)"
+)
+
+
+def strip_presence_claims(text: str, keywords: list[str]) -> tuple[str, int]:
+    """Remove the sentences that state where (or whether) a keyword is in the CV.
+
+    Returns the text left and the number of sentences removed.
+    """
+    if not text:
+        return text, 0
+    kw_terms = [t for kw in keywords for t in terms(kw)]
+    kept, removed = [], 0
+    for sentence in _SENTENCE_SPLIT_RE.split(text):
+        names_keyword = any(any(t.matches(k.keys) for k in kw_terms) for t in terms(sentence))
+        if names_keyword and _PRESENCE_CLAIM_RE.search(fold(sentence)):
+            removed += 1
+            continue
+        kept.append(sentence)
+    return " ".join(kept).strip(), removed
+
+
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 
@@ -217,6 +258,19 @@ def verify_rewrite(rw: Rewrite, evidence: CVEvidence, jd_keywords: list[str]) ->
     if unknown:
         violations.append(Violation(ViolationCode.NEW_TERM, _dedupe([t.surface for t in unknown])))
     flagged |= {fold(t.surface) for t in unknown}
+
+    after_keys: set[str] = set()
+    for t in after_terms:
+        after_keys |= t.keys
+    dropped = []
+    for kw in jd_keywords:
+        kw_terms = terms(kw)
+        if kw_terms and all(t.matches(before_keys) for t in kw_terms) and not all(
+            t.matches(after_keys) for t in kw_terms
+        ):
+            dropped.append(kw)
+    if dropped:
+        violations.append(Violation(ViolationCode.KEYWORD_DROPPED, _dedupe(dropped)))
 
     new_numbers = numbers(rw.after) - evidence.numbers_in(entry) - numbers(rw.before)
     if new_numbers:

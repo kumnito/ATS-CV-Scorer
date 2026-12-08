@@ -119,6 +119,8 @@ def main() -> None:
                 "case": tag, "calls": st.calls, "regenerated": st.regenerated, "invalid_json": st.invalid_json,
                 "first_flagged": st.first_flagged, "final_flagged": st.final_flagged, "removed": st.removed,
                 "strengths_removed": st.strengths_removed,
+                "presence_claims_stripped": st.presence_claims_stripped,
+                "duplicates_removed": st.duplicates_removed,
                 "trimmed": st.trimmed, "rewrites_final": st.rewrites_final,
                 "rewrites_verified": st.rewrites_verified, "rewrites_removed": st.rewrites_removed, "self_cert": st.self_certifications,
                 "first_codes": dict(st.first_codes), "final_codes": dict(st.codes),
@@ -157,6 +159,8 @@ def main() -> None:
         "elements_removed": sum(r["removed"] for r in rows),
         "feedbacks_with_verified_rewrite": round(sum(r["rewrites_verified"] >= 1 for r in rows) / n, 3),
         "strengths_removed": sum(r["strengths_removed"] for r in rows),
+        "presence_claims_stripped": sum(r["presence_claims_stripped"] for r in rows),
+        "duplicates_removed": sum(r["duplicates_removed"] for r in rows),
         "trimmed": sum(r["trimmed"] for r in rows),
         # Every regeneration must read the cached first message.
         "regenerations_without_cache_read": [

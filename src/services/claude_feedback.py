@@ -40,19 +40,28 @@ from src.core.schemas import (
     FeedbackReport,
     ImprovementItem,
     NormalizedCV,
-    PriorityAdvice,
     RewriteItem,
     ScoringResult,
     StrengthItem,
     VerifiedFeedbackReport,
+    VerifiedImprovement,
+    VerifiedPriorityAdvice,
 )
 from src.core.text_norm import WORD_RE, fold
-from src.services.cv_evidence import CVEvidence, KeywordEvidence, get_section_lines, keyword_evidence
+from src.services.cv_evidence import (
+    ORIGIN_RANK,
+    CVEvidence,
+    KeywordEvidence,
+    get_section_lines,
+    keyword_evidence,
+    origin_of,
+)
 from src.services.rewrite_verifier import (
     Rewrite,
     Violation,
     ViolationCode,
     find_self_certification,
+    strip_presence_claims,
     strip_self_certification,
     verify_free_text,
     verify_rewrite,
@@ -141,6 +150,7 @@ _REGEN_HINTS = {
     ViolationCode.PLANNED_AS_DONE: "le CV dit que ce n'est pas réalisé : ne le présente pas comme fait",
     ViolationCode.QUOTED_REWRITE: "ne cite pas entre guillemets un texte à ajouter au CV qui contient ces mots",
     ViolationCode.STRENGTH_UNSUPPORTED: "cite les lignes qui contiennent ces mots, ou retire-les du point fort",
+    ViolationCode.KEYWORD_DROPPED: "garde dans « apres » ces mots-clés de l'offre, présents dans « avant »",
 }
 
 _VERIFIED_BADGE = (
@@ -311,11 +321,16 @@ suivante qui commence en minuscule) : cite toutes les lignes de la phrase et rep
 leur texte complet dans « avant », jamais un fragment ;
   - "hors_cv" : un mot-clé ou une capacité attendue par l'offre que le CV ne démontre \
 pas (ABSENT, formation seulement, liste seulement, profil seulement ou prévu). \
-« action » = ce que le candidat doit acquérir ou réaliser (formation, projet), jamais \
-une phrase à copier dans le CV ;
+« mots_cles » = ces mots-clés, recopiés du tableau ; « constat » vide ; « action » = ce \
+que le candidat doit acquérir ou réaliser (formation, projet), jamais une phrase à \
+copier dans le CV ;
   - "structure" : organisation ou présentation du CV, « constat » seul.
 - conseil_prioritaire : l'action la plus utile MAINTENANT pour ce poste, sous forme \
 d'une reformulation de lignes existantes (mêmes règles).
+- « mots_cles » (points à améliorer, conseil) : les mots-clés de l'offre concernés. \
+L'outil affiche lui-même, à partir du tableau, où chacun figure dans le CV (pratiqué, \
+formation, liste, profil, absent) : n'écris jamais toi-même dans « constat » ou \
+« action » qu'un mot-clé est présent, absent ou seulement dans une section.
 
 Style attendu d'une reformulation : réordonner les mots, condenser, regrouper des \
 lignes d'un même poste ou projet, placer en tête les mots-clés de l'offre déjà présents \
@@ -333,6 +348,7 @@ ligne prévue, n'apparaît jamais dans un « apres » ancré sur une ligne d'exp
 de projet, sauf s'il figure déjà dans ce poste ou projet.
 - Une ligne marquée (prévu, non réalisé) décrit ce qui n'est pas fait : ne la présente \
 jamais comme réalisée.
+- Un « apres » garde tous les mots-clés de l'offre présents dans son « avant ».
 - Dans « constat » et « action », ne mets pas entre guillemets un texte à ajouter au CV.
 - Ne qualifie jamais tes suggestions (fidèle, vérifiée, exacte, sans invention…).
 - Ton professionnel, bienveillant, direct. 200 mots maximum au total, sans compter \
@@ -426,7 +442,8 @@ def _check_report(report: FeedbackReport, evidence: CVEvidence, jd_keywords: lis
         v = verify_strength(strip_self_certification(s.texte), _norm_ids(s.lignes), evidence, jd_keywords)
         checks.append(ItemCheck(f"points_forts[{i}]", v + _self_cert(s.texte)))
     for i, it in enumerate(report.points_a_ameliorer):
-        v = _verify_text(it.constat, evidence, jd_keywords)
+        # A hors_cv constat is never displayed: the system's facts replace it.
+        v = [] if it.type == "hors_cv" else _verify_text(it.constat, evidence, jd_keywords)
         if it.type == "reformulation":
             if it.reformulation is None:
                 v.append(Violation(ViolationCode.ANCHOR_MISMATCH, ("(aucune reformulation)",)))
@@ -454,7 +471,7 @@ def _regen_request(checks: list[ItemCheck]) -> str:
         "n'utilisant que les mots des lignes citées, du même poste ou projet, et des mots de "
         "liaison ; si le CV ne démontre pas la capacité, transforme l'élément en type "
         "\"hors_cv\" (action à acquérir). Ne modifie pas les éléments non signalés. Ne qualifie "
-        "pas tes suggestions."
+        "pas tes suggestions. Le rapport complet tient en 200 mots au plus, sans compter « avant »."
     )
 
 
@@ -462,10 +479,81 @@ def _strip_rewrite(rw: RewriteItem) -> RewriteItem:
     return rw.model_copy(update={"lignes": list(_norm_ids(rw.lignes)), "apres": strip_self_certification(rw.apres)})
 
 
-def _clean_report(report: FeedbackReport, checks: list[ItemCheck], regenerated: bool) -> VerifiedFeedbackReport:
-    """Remove what still fails, strip self-certification, enforce item counts."""
+_FACT_PLACES = {
+    "experience": "en expérience",
+    "projects": "en projet",
+    "education": "en formation",
+    "certifications": "en certification",
+    "skills": "en liste de compétences",
+    "languages": "dans les langues",
+    "summary": "dans le profil",
+    "header": "dans le profil",
+}
+_MAX_FACT_KEYWORDS = 4
+
+
+def _join_fr(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " et " + parts[-1]
+
+
+def keyword_facts(keywords: list[str], evidence: CVEvidence) -> list[str]:
+    """Where each keyword is in the CV, written by the system (lot 4c-bis).
+
+    « LLM » : présent en projet, en liste de compétences et dans le profil
+    « RAG » : seulement en liste de compétences et dans le profil
+    « agents » : absent du CV
+    """
+    unique = list({fold(k).strip(): k.strip() for k in keywords if k and k.strip()}.values())
+    facts = []
+    for k in keyword_evidence(unique[:_MAX_FACT_KEYWORDS], evidence):
+        label = f"« {k.keyword} »"
+        if k.status == "absent":
+            facts.append(f"{label} : absent du CV")
+            continue
+        sections = sorted(k.sections, key=lambda sec: ORIGIN_RANK.index(origin_of(sec)))
+        places = list(dict.fromkeys(_FACT_PLACES.get(sec, "dans une autre section") for sec in sections))
+        if k.status == "practice":
+            facts.append(f"{label} : présent {_join_fr(places)}")
+        elif k.status == "planned":
+            facts.append(f"{label} : seulement sur une ligne prévue, non réalisée ({_join_fr(places)})")
+        else:
+            facts.append(f"{label} : seulement {_join_fr(places)}")
+    return facts
+
+
+def _rewrite_words(rw: RewriteItem) -> tuple[str, ...]:
+    return tuple(fold(w) for w in WORD_RE.findall(rw.apres or ""))
+
+
+def _same_rewrite(a: RewriteItem, b: RewriteItem) -> bool:
+    """Same "after" text, or the same lines rewritten with the same words."""
+    wa, wb = _rewrite_words(a), _rewrite_words(b)
+    return wa == wb or (set(_norm_ids(a.lignes)) == set(_norm_ids(b.lignes)) and sorted(wa) == sorted(wb))
+
+
+@dataclass
+class _CleanStats:
+    presence_claims: int = 0
+    duplicates: int = 0
+
+
+def _clean_report(
+    report: FeedbackReport,
+    checks: list[ItemCheck],
+    regenerated: bool,
+    evidence: CVEvidence,
+    jd_keywords: list[str],
+) -> tuple[VerifiedFeedbackReport, _CleanStats]:
+    """Remove what still fails, strip self-certification and presence claims,
+    add the system's keyword facts, remove duplicates, enforce item counts."""
     by_path = {c.path: c for c in checks}
     removed = 0  # suggestions only: a removed strength is not announced in the footer
+    cs = _CleanStats()
+
+    def claude_text(text: str, keywords: list[str]) -> str:
+        text, n = strip_presence_claims(strip_self_certification(text), jd_keywords + keywords)
+        cs.presence_claims += n
+        return text
 
     strengths = []
     for i, s in enumerate(report.points_forts):
@@ -473,31 +561,50 @@ def _clean_report(report: FeedbackReport, checks: list[ItemCheck], regenerated: 
             continue
         strengths.append(StrengthItem(texte=strip_self_certification(s.texte), lignes=list(_norm_ids(s.lignes))))
 
-    improvements: list[ImprovementItem] = []
+    improvements: list[VerifiedImprovement] = []
     for i, it in enumerate(report.points_a_ameliorer):
         if by_path[f"points_a_ameliorer[{i}]"].blocking:
             removed += 1
             continue
-        update: dict = {"constat": strip_self_certification(it.constat)}
-        if it.type == "reformulation":
-            update["reformulation"] = _strip_rewrite(it.reformulation)
-            update["action"] = None
-        else:
-            update["reformulation"] = None
-            update["action"] = strip_self_certification(it.action) if it.action else None
-        improvements.append(it.model_copy(update=update))
+        item = {
+            "type": it.type,
+            "mots_cles": it.mots_cles,
+            "faits": keyword_facts(it.mots_cles, evidence),
+            # hors_cv: Claude's constat is replaced by the facts.
+            "constat": "" if it.type == "hors_cv" else claude_text(it.constat, it.mots_cles),
+            "reformulation": _strip_rewrite(it.reformulation) if it.type == "reformulation" else None,
+            "action": claude_text(it.action, it.mots_cles) if it.type == "hors_cv" and it.action else None,
+        }
+        improvements.append(VerifiedImprovement(**item))
 
-    advice: Optional[PriorityAdvice] = None
+    advice: Optional[VerifiedPriorityAdvice] = None
     if by_path["conseil_prioritaire"].blocking:
         removed += 1
         # The first verified rewrite takes its place.
         promoted = next((it for it in improvements if it.type == "reformulation"), None)
         if promoted is not None:
             improvements.remove(promoted)
-            advice = PriorityAdvice(constat=promoted.constat, reformulation=promoted.reformulation)
+            advice = VerifiedPriorityAdvice(
+                constat=promoted.constat, mots_cles=promoted.mots_cles, faits=promoted.faits,
+                reformulation=promoted.reformulation,
+            )
     else:
         c = report.conseil_prioritaire
-        advice = PriorityAdvice(constat=strip_self_certification(c.constat), reformulation=_strip_rewrite(c.reformulation))
+        advice = VerifiedPriorityAdvice(
+            constat=claude_text(c.constat, c.mots_cles),
+            mots_cles=c.mots_cles,
+            faits=keyword_facts(c.mots_cles, evidence),
+            reformulation=_strip_rewrite(c.reformulation),
+        )
+
+    # The priority advice repeating a rewrite of section 2: shown once, as the advice.
+    if advice is not None:
+        kept = [
+            it for it in improvements
+            if not (it.type == "reformulation" and _same_rewrite(it.reformulation, advice.reformulation))
+        ]
+        cs.duplicates = len(improvements) - len(kept)
+        improvements = kept
 
     while len(improvements) > _MAX_IMPROVEMENTS:
         improvements.pop(_drop_index(improvements))
@@ -508,12 +615,12 @@ def _clean_report(report: FeedbackReport, checks: list[ItemCheck], regenerated: 
         conseil_prioritaire=advice,
         suggestions_retirees=removed,
         regeneration=regenerated,
-    )
+    ), cs
 
 
-# Dropped first when the report is too long: a verified rewrite is the most
-# useful element, and it is never cut before a structure or off-CV item.
-_DROP_ORDER = ("structure", "hors_cv", "reformulation")
+# Improvements dropped first when there are too many: same order as the word
+# limit (structure, then rewrites, then off-CV actions).
+_DROP_ORDER = ("structure", "reformulation", "hors_cv")
 
 
 def _drop_index(improvements: list[ImprovementItem]) -> int:
@@ -537,10 +644,17 @@ def _verified_rewrites(report: VerifiedFeedbackReport) -> int:
 # ── Rendering ────────────────────────────────────────────────────────────────
 
 
+# Last resort, at display: a "(cid:N)" or private-use glyph that extraction
+# could not repair (embedded font without ToUnicode). Known cases are fixed at
+# extraction (src/core/pdf_glyphs.py).
+_EXTRACTION_ARTEFACT_RE = re.compile(r"\(cid:\d+\)|[\ue000-\uf8ff]")
+
+
 def _clean_text(text: str) -> str:
     """One display line: CV lines joined by " / ", without their bullets."""
-    parts = [re.sub(r"^[\s\-•*]+", "", ln).strip() for ln in (text or "").splitlines()]
-    return " / ".join(p for p in parts if p)
+    text = _EXTRACTION_ARTEFACT_RE.sub("", text or "")
+    parts = [re.sub(r"^[\s\-•*]+", "", ln).strip() for ln in text.splitlines()]
+    return " / ".join(re.sub(r"\s{2,}", " ", p) for p in parts if p)
 
 
 def _strength_origin(line_ids: list[str], evidence: CVEvidence) -> str:
@@ -577,25 +691,54 @@ def _display_words(report: VerifiedFeedbackReport) -> int:
     return sum(len(WORD_RE.findall(t)) for t in texts)
 
 
+def _next_cut(report: VerifiedFeedbackReport) -> Optional[VerifiedFeedbackReport]:
+    """The report without its least useful element, or None if nothing can go.
+
+    Kept in this order (lot 4c-bis): priority advice, first strength, off-CV
+    actions, verified rewrites, other strengths, structure items. So cut:
+    structure, other strengths, rewrites, off-CV actions, first strength. The
+    priority advice is never cut.
+    """
+    items = report.points_a_ameliorer
+
+    def without_last(kind: str) -> Optional[VerifiedFeedbackReport]:
+        idx = [i for i, it in enumerate(items) if it.type == kind]
+        if not idx:
+            return None
+        return report.model_copy(update={"points_a_ameliorer": items[: idx[-1]] + items[idx[-1] + 1:]})
+
+    strengths = report.points_forts
+    return (
+        without_last("structure")
+        or (report.model_copy(update={"points_forts": strengths[:-1]}) if len(strengths) > 1 else None)
+        or without_last("reformulation")
+        or without_last("hors_cv")
+        or (report.model_copy(update={"points_forts": []}) if strengths else None)
+    )
+
+
 def _trim_to_word_limit(report: VerifiedFeedbackReport) -> tuple[VerifiedFeedbackReport, int]:
-    """Until ≤ 250 words: drop structure items, then off-CV items, then rewrites
-    (one verified rewrite always stays), then strengths beyond two."""
+    """Cut the least useful elements (`_next_cut`) until ≤ 250 words."""
     trimmed = 0
     while _display_words(report) > _MAX_DISPLAY_WORDS:
-        items = report.points_a_ameliorer
-        drop = _drop_index(items) if items else None
-        # The last verified rewrite is kept: it is what the feedback is for.
-        keeps_a_rewrite = drop is not None and (
-            items[drop].type != "reformulation" or _verified_rewrites(report) > 1
-        )
-        if keeps_a_rewrite:
-            report = report.model_copy(update={"points_a_ameliorer": items[:drop] + items[drop + 1:]})
-        elif len(report.points_forts) > 2:
-            report = report.model_copy(update={"points_forts": report.points_forts[:-1]})
-        else:
+        cut = _next_cut(report)
+        if cut is None:
             break
+        report = cut
         trimmed += 1
-    return report, trimmed
+    return report.model_copy(update={"elements_non_affiches": trimmed}), trimmed
+
+
+def _facts_md(facts: list[str]) -> str:
+    return " ; ".join(facts)
+
+
+def _length_note(n: int) -> str:
+    return (
+        "_1 élément non affiché (limite de longueur)._"
+        if n == 1
+        else f"_{n} éléments non affichés (limite de longueur)._"
+    )
 
 
 def render_markdown(report: VerifiedFeedbackReport, evidence: CVEvidence) -> str:
@@ -611,34 +754,51 @@ def render_markdown(report: VerifiedFeedbackReport, evidence: CVEvidence) -> str
     in_cv = [it for it in report.points_a_ameliorer if it.type != "hors_cv"]
     out_cv = [it for it in report.points_a_ameliorer if it.type == "hors_cv"]
     for it in in_cv:
-        md.append(f"- {it.constat}")
+        md.append(f"- {it.constat or 'Reformulation de lignes existantes.'}")
+        if it.faits:
+            md.append(f"  - _Mots-clés de l'offre : {_facts_md(it.faits)}_")
         if it.type == "reformulation" and it.reformulation:
             md += _rewrite_md(it.reformulation, "  ")
     if out_cv:
         md += ["", "**🎯 À acquérir (hors CV)**", ""]
         for it in out_cv:
-            md.append(f"- {it.constat}" + (f" → {it.action}" if it.action else ""))
+            # The finding is the system's facts, never Claude's text.
+            parts = [p for p in (_facts_md(it.faits), it.action) if p]
+            md.append("- " + " → ".join(parts))
+    trimmed = report.elements_non_affiches
+    note_in_section_2 = False
     if not report.points_a_ameliorer:
-        md.append("_Aucun point à améliorer vérifiable._")
+        if trimmed:
+            md.append(_length_note(trimmed))
+            note_in_section_2 = True
+        elif report.suggestions_retirees:
+            md.append("_Aucun point à améliorer vérifiable._")
+        else:
+            md.append("_Rien d'autre à signaler : voir le conseil prioritaire._")
 
     md += ["", "### 📌 3. CONSEIL PRIORITAIRE", ""]
     if report.conseil_prioritaire:
         c = report.conseil_prioritaire
-        md.append(c.constat)
-        md.append("")
+        if c.constat:
+            md += [c.constat, ""]
+        if c.faits:
+            md += [f"_Mots-clés de l'offre : {_facts_md(c.faits)}_", ""]
         md += _rewrite_md(c.reformulation, "")
     else:
         md.append(_NO_ADVICE_MD)
 
+    footer = []
     n = report.suggestions_retirees
     if n:
-        md += [
-            "",
-            "---",
+        footer.append(
             f"_{n} suggestion retirée : elle attribuait au CV des éléments qu'il ne contient pas._"
             if n == 1
-            else f"_{n} suggestions retirées : elles attribuaient au CV des éléments qu'il ne contient pas._",
-        ]
+            else f"_{n} suggestions retirées : elles attribuaient au CV des éléments qu'il ne contient pas._"
+        )
+    if trimmed and not note_in_section_2:
+        footer.append(_length_note(trimmed))
+    if footer:
+        md += ["", "---"] + footer
     return "\n".join(md)
 
 
@@ -670,6 +830,8 @@ class FeedbackStats:
     final_flagged: int = 0          # same, report finally used
     removed: int = 0                # suggestions removed by the verifier
     strengths_removed: int = 0      # strengths removed by the verifier (no regeneration)
+    presence_claims_stripped: int = 0  # Claude sentences about keyword presence, removed
+    duplicates_removed: int = 0     # section-2 rewrites repeating the priority advice
     trimmed: int = 0                # dropped to fit the 250-word limit
     rewrites_final: int = 0         # rewrites in the report finally used
     rewrites_verified: int = 0      # rewrites displayed
@@ -852,7 +1014,11 @@ class ClaudeFeedback:
             1 for i, it in enumerate(report.points_a_ameliorer)
             if it.type == "reformulation" and f"points_a_ameliorer[{i}]" in blocked
         ) + ("conseil_prioritaire" in blocked)
-        verified = _clean_report(report, checks, stats.regenerated and not stats.regen_failed)
+        verified, clean = _clean_report(
+            report, checks, stats.regenerated and not stats.regen_failed, evidence, jd_keywords
+        )
+        stats.presence_claims_stripped = clean.presence_claims
+        stats.duplicates_removed = clean.duplicates
         verified, stats.trimmed = _trim_to_word_limit(verified)
         stats.removed = verified.suggestions_retirees
         stats.strengths_removed = sum(1 for c in checks if c.is_strength and c.blocking)
@@ -873,7 +1039,8 @@ class ClaudeFeedback:
     def _log(stats: FeedbackStats) -> None:
         logger.info(
             "claude_feedback | verify first=%d final=%d dropped=%d regen=%s invalid_json=%d "
-            "rewrites=%d/%d strengths_dropped=%d first_codes=%s codes=%s tokens_in=%d tokens_out=%d "
+            "rewrites=%d/%d strengths_dropped=%d presence_stripped=%d duplicates=%d trimmed=%d "
+            "first_codes=%s codes=%s tokens_in=%d tokens_out=%d "
             "cache_write=%d cache_read=%d latency=%.1fs",
             stats.first_flagged,
             stats.final_flagged,
@@ -883,6 +1050,9 @@ class ClaudeFeedback:
             stats.rewrites_verified,
             stats.rewrites_final,
             stats.strengths_removed,
+            stats.presence_claims_stripped,
+            stats.duplicates_removed,
+            stats.trimmed,
             _fmt_codes(stats.first_codes),
             _fmt_codes(stats.codes),
             stats.input_tokens,

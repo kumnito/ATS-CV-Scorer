@@ -25,6 +25,7 @@ from src.core.lexicons import (
     SKILL_CATEGORIES,
     TITLE_SPLIT_RE,
 )
+from src.core.pdf_glyphs import repair_char
 from src.core.schemas import (
     CVEducation,
     CVExperience,
@@ -518,6 +519,7 @@ class CVTransformer:
             with pdfplumber.open(pdf_path) as pdf:
                 for page in pdf.pages:
                     try:
+                        _repair_page_chars(page)
                         words = page.extract_words(
                             x_tolerance=8,   # >3 pour grouper les lettres espacées (artefact PDF letter-spacing)
                             y_tolerance=3,
@@ -849,6 +851,18 @@ class CVTransformer:
 # ---------------------------------------------------------------------------
 # Module-level helpers
 # ---------------------------------------------------------------------------
+
+
+def _repair_page_chars(page) -> None:
+    """Fix bullets and symbols pdfminer decodes wrongly ("(cid:127)", "ﬁ" for "→").
+
+    pdfplumber caches the page's chars: repairing them in place, before words
+    are built, fixes the CV lines, the raw text (score) and the AI feedback.
+    """
+    for ch in page.chars:
+        repaired = repair_char(ch.get("text", ""), str(ch.get("fontname") or ""))
+        if repaired != ch.get("text"):
+            ch["text"] = repaired
 
 
 def _group_words_into_raw_lines(words: list[dict]) -> list[tuple[float, list[dict]]]:

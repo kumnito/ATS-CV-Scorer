@@ -214,9 +214,22 @@ class RewriteItem(BaseModel):
     )
 
 
+_KEYWORDS_DESCRIPTION = (
+    "Mots-clés de l'offre sur lesquels porte l'élément, recopiés du tableau des mots-clés. "
+    "L'outil affiche lui-même où ils figurent dans le CV : ne le décris pas."
+)
+
+
 class ImprovementItem(BaseModel):
     type: Literal["reformulation", "hors_cv", "structure"]
-    constat: str = Field(description="Ce qui manque ou peut être mieux présenté, une ou deux phrases.")
+    mots_cles: list[str] = Field(
+        default_factory=list, description=_KEYWORDS_DESCRIPTION + " Obligatoire si type = hors_cv."
+    )
+    constat: str = Field(
+        default="",
+        description="reformulation ou structure : ce qui peut être mieux présenté, une ou deux phrases, sans dire "
+        "si un mot-clé est présent ou absent du CV. hors_cv : laisser vide, l'outil rédige le constat.",
+    )
     reformulation: Optional[RewriteItem] = Field(default=None, description="Obligatoire si type = reformulation.")
     action: Optional[str] = Field(
         default=None,
@@ -225,7 +238,8 @@ class ImprovementItem(BaseModel):
 
 
 class PriorityAdvice(BaseModel):
-    constat: str
+    constat: str = Field(description="Pourquoi cette reformulation d'abord, sans dire si un mot-clé est présent ou absent du CV.")
+    mots_cles: list[str] = Field(default_factory=list, description=_KEYWORDS_DESCRIPTION)
     reformulation: RewriteItem
 
 
@@ -235,17 +249,31 @@ class FeedbackReport(BaseModel):
     conseil_prioritaire: PriorityAdvice
 
 
+class VerifiedImprovement(ImprovementItem):
+    """An improvement as displayed. `faits`: where each keyword of `mots_cles`
+    is in the CV, written by the system from KeywordEvidence (lot 4c-bis),
+    never by Claude. For a hors_cv item, `constat` is empty: the facts replace it."""
+
+    faits: list[str] = Field(default_factory=list)
+
+
+class VerifiedPriorityAdvice(PriorityAdvice):
+    faits: list[str] = Field(default_factory=list)
+
+
 class VerifiedFeedbackReport(BaseModel):
     """What is displayed: the report once the verifier removed what failed.
 
     Every rewrite left in it passed the verifier. The priority advice can be
-    missing when none of the suggestions could be verified.
+    missing when none of the suggestions could be verified. Facts about the
+    presence of offer keywords in the CV (`faits`) come from the system.
     """
 
     points_forts: list[StrengthItem] = Field(default_factory=list)
-    points_a_ameliorer: list[ImprovementItem] = Field(default_factory=list)
-    conseil_prioritaire: Optional[PriorityAdvice] = None
+    points_a_ameliorer: list[VerifiedImprovement] = Field(default_factory=list)
+    conseil_prioritaire: Optional[VerifiedPriorityAdvice] = None
     suggestions_retirees: int = 0
+    elements_non_affiches: int = 0   # cut to fit the word limit
     regeneration: bool = False
 
 

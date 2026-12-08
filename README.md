@@ -408,6 +408,16 @@ make update-lexicons      # régénère lexicons_generated.json (voir ci-dessous
 OCR (niveau 2) requiert : `tesseract-ocr`, `tesseract-ocr-fra`, `poppler-utils`
 (pré-installés sur l'image HF Spaces via `packages.txt`).
 
+## Données et licences
+
+**Liste des communes et des départements français** (`src/core/data/communes_fr.tsv`, `src/core/data/departements_fr.tsv`), utilisée pour valider la localisation envoyée aux sites d'offres :
+
+- **Source :** API Découpage administratif, [geo.api.gouv.fr](https://geo.api.gouv.fr) (codes INSEE, noms officiels, départements, codes postaux).
+- **Licence :** [Licence Ouverte / Open Licence 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence) (Etalab).
+- **Date d'extraction :** 8 décembre 2026, également écrite en tête de chaque fichier.
+- **Modifications :** seules sont gardées les colonnes code INSEE, nom, département et codes postaux, une ligne par commune, triées par code INSEE.
+- **Mise à jour :** `make update-communes` (`scripts/update_communes.py`), qui écrit la nouvelle date d'extraction.
+
 ## Mise à jour des lexiques ESCO
 
 ```bash

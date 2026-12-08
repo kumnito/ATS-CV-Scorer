@@ -100,7 +100,7 @@ def generate_sidebar() -> None:
     _t(c, LEFT_X, 501, "github actions linux")
 
     _t(c, LEFT_X, 471, "LANGUAGES", size=12, bold=True)
-    _t(c, LEFT_X, 451, "Khmer native")
+    _t(c, LEFT_X, 451, "Spanish native")
     _t(c, LEFT_X, 435, "French fluent")
     _t(c, LEFT_X, 419, "English intermediate")
 

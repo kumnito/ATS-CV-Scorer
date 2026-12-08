@@ -165,14 +165,14 @@ def test_extract_location_city_first_format():
     # "Croix, 59170" — ordre ville-avant-code-postal (format courant sur les CV FR).
     # en_core_web_sm classe "Croix" comme PERSON et non GPE/LOC ; seul le regex
     # code-postal permet la détection fiable.
-    header = "Kumnito PEN\nMachine Learning Engineer\n06 00 00 00 00 · alex.martin@example.com · Croix, 59170 · github.com/kumnito"
+    header = "Alex Martin\nMachine Learning Engineer\n06 00 00 00 00 · alex.martin@example.com · Croix, 59170 · github.com/alex-martin-demo"
     assert _extract_location(header, {"locations": []}) == "Croix"
 
 
 def test_extract_location_city_first_returns_postal_code(tmp_path):
     # Vérifie que le code postal est aussi extrait quand le format est ville-avant.
     from src.core.lexicons import POSTAL_CODE_CITY_RE
-    header = "Kumnito PEN · Croix, 59170"
+    header = "Alex Martin · Croix, 59170"
     m = POSTAL_CODE_CITY_RE.search(header)
     assert m is not None
     assert (m.group(1) or m.group(4)) == "59170"
@@ -351,7 +351,7 @@ def test_location_extracts_city_from_postal_code(pipeline):
     from src.core.schemas import CVHeader, NormalizedCV
 
     raw = "10 rue Jean Jaurès, 59170 Croix\nMachine Learning Engineer"
-    cv = NormalizedCV(raw_text=raw, header=CVHeader(name="Kumnito PEN"))
+    cv = NormalizedCV(raw_text=raw, header=CVHeader(name="Alex Martin"))
     parsed = pipeline.parse_normalized(cv)
     assert parsed.location == "Croix"
     assert parsed.postal_code == "59170"
@@ -362,7 +362,7 @@ def test_location_rejects_street_name(pipeline):
     from src.core.schemas import CVHeader, NormalizedCV
 
     raw = "10 rue Jean Jaurès\nMachine Learning Engineer"
-    cv = NormalizedCV(raw_text=raw, header=CVHeader(name="Kumnito PEN"))
+    cv = NormalizedCV(raw_text=raw, header=CVHeader(name="Alex Martin"))
     parsed = pipeline.parse_normalized(cv)
     assert parsed.location != "Jean Jaurès"
     assert parsed.location != "Jaurès"

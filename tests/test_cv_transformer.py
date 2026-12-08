@@ -238,7 +238,7 @@ def test_sidebar_layout_two_columns(sidebar_cv):
     assert sidebar_cv.layout_detected == "two_columns"
 
 
-def test_sidebar_name_includes_pen(sidebar_cv):
+def test_sidebar_name_includes_surname(sidebar_cv):
     # Bug 3 : nom fragmenté "Lina" (col. gauche) + "VOSS" (col. droite) → doit être fusionné.
     assert sidebar_cv.header.name is not None
     assert "VOSS" in sidebar_cv.header.name.upper()

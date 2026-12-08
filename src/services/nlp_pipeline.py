@@ -18,6 +18,7 @@ from src.core.lexicons import (
     YEAR_RANGE_RE,
     PERSON_NAME_RE,
 )
+from src.core.pii import clean_job_title
 from src.core.schemas import NormalizedCV
 
 STREET_TOKENS: frozenset[str] = frozenset({
@@ -54,7 +55,7 @@ class NLPPipeline:
         else:
             exp_years = _estimate_experience_years(sections.get("experience", ""))
 
-        job_title = (
+        raw_job_title = (
             normalized_cv.header.title
             # Most recent experience title is cleaner than header title for CVs
             # where the header line mixes the title and the company name without
@@ -62,9 +63,13 @@ class NLPPipeline:
             or (normalized_cv.experience[0].title if normalized_cv.experience else None)
             or _extract_job_title(sections.get("header", ""))
         )
+        # Cleaned at creation: the title goes to Claude, the job boards and the
+        # UI. The raw one still feeds the location cascade (postal code + city
+        # glued to the title on noisy headers).
+        job_title = clean_job_title(raw_job_title, name=normalized_cv.header.name)
         location, postal_code = _cascade_location(
             normalized_cv.raw_text,
-            job_title or "",
+            raw_job_title or "",
             sections.get("header", ""),
             entities,
             normalized_cv.header.location,

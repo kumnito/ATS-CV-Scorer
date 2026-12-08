@@ -47,6 +47,7 @@ from src.core.schemas import (
     VerifiedImprovement,
     VerifiedPriorityAdvice,
 )
+from src.core import pii
 from src.core.text_norm import WORD_RE, fold
 from src.services.cv_evidence import (
     ORIGIN_RANK,
@@ -56,6 +57,7 @@ from src.services.cv_evidence import (
     keyword_evidence,
     line_origin,
     origin_of,
+    pseudonymize_lines,
     term,
 )
 from src.services.rewrite_verifier import (
@@ -220,7 +222,7 @@ def _build_sector_block(
     if ko_req:
         lines.append("## Critères obligatoires non satisfaits (priorité absolue)")
         for r in ko_req:
-            ev = r.evidence[0] if r.evidence else "—"
+            ev = pii.scrub(r.evidence[0]) if r.evidence else "—"
             lines.append(f"- **{r.label}** ({r.weight} pts) : {ev}")
         lines.append("")
 
@@ -367,11 +369,14 @@ def _build_user_content(
     sector_result: Optional["SectorDetectionResult"],
     criteria_results: Optional[list[CriterionResult]],
 ) -> str:
+    # job_title is cleaned at its creation (nlp_pipeline); scrubbed again here
+    # in case a CV reaches this point without going through it.
+    cv_title = pii.clean_job_title(parsed_cv.job_title, name=parsed_cv.header.name)
     parts = [_build_score_block(scoring_result)]
     if sector_result is not None:
-        parts.append(_build_sector_block(sector_result, criteria_results or [], cv_title=parsed_cv.job_title))
+        parts.append(_build_sector_block(sector_result, criteria_results or [], cv_title=cv_title))
     else:
-        parts.append(f"- **Intitulé figurant en tête du CV** : {parsed_cv.job_title or 'non repéré'}\n")
+        parts.append(f"- **Intitulé figurant en tête du CV** : {cv_title or 'non repéré'}\n")
     parts += [
         f"## Offre d'emploi\n{job_description[:_JD_MAX_CHARS]}\n",
         _build_keyword_block(kw_evidence),
@@ -998,7 +1003,9 @@ class ClaudeFeedback:
             raise ClaudeBudgetExceeded(f"Claude calls limit reached ({budget_guard.limit}).")
         yield FeedbackProgress("drafting")
 
-        lines = get_section_lines(parsed_cv)
+        # Pseudonymised once, for the prompt and the verifier alike: a rewrite
+        # anchored on a line is checked against the text Claude saw.
+        lines = pseudonymize_lines(get_section_lines(parsed_cv), parsed_cv)
         evidence = CVEvidence.from_lines(lines)
         jd_keywords = extract_jd_keywords(job_description, company)
         kw_ev = keyword_evidence(jd_keywords, evidence)

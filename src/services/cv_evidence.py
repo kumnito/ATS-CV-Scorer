@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 from spacy.lang.en.stop_words import STOP_WORDS as EN_STOP_WORDS
 from spacy.lang.fr.stop_words import STOP_WORDS as FR_STOP_WORDS
 
+from src.core import pii
 from src.core.schemas import CVLine, NormalizedCV
 from src.core.text_norm import WORD_RE, fold
 
@@ -113,6 +114,74 @@ def section_lines_from_structured(cv: NormalizedCV) -> list[CVLine]:
 def get_section_lines(cv: NormalizedCV) -> list[CVLine]:
     """The CV's section lines, rebuilt from structured fields when missing."""
     return cv.section_lines or section_lines_from_structured(cv)
+
+
+# ── Pseudonymisation (audit RGPD 2026-12-08) ─────────────────────────────────
+#
+# The lines sent to Claude, and checked by the verifier: the feedback needs the
+# experience, not the identity. Header and contact lines are dropped, except
+# the line holding the job title; e-mails, phone numbers, URLs, addresses and
+# the name are replaced by placeholders in every other line.
+
+_IDENTITY_SECTIONS = frozenset({"header", "contact"})
+
+
+def _title_line(
+    lines: list[CVLine], title: str | None, name_re: re.Pattern | None, location: str | None
+) -> tuple[str, str] | None:
+    """(line id, text to keep) of the header line holding the job title.
+
+    The line is the first header line holding the cleaned job title (or held
+    by it: "Cuisinier" for "Cuisinier, chef de partie"). Failing that, and only
+    when header.name is a real name (so the header was parsed), the first
+    header line without the name nor contact details. Only its segments free of
+    personal data are kept (city, country, name, e-mail… dropped).
+    """
+    header = [ln for ln in lines if ln.section in _IDENTITY_SECTIONS]
+    chosen: CVLine | None = None
+    if title:
+        ft = fold(title)
+        for ln in header:
+            fl = fold(ln.text)
+            if re.search(rf"(?<!\w){re.escape(ft)}(?!\w)", fl) or (
+                len(fl) >= 3 and re.search(rf"(?<!\w){re.escape(fl)}(?!\w)", ft)
+            ):
+                chosen = ln
+                break
+    if chosen is None and name_re is not None:
+        chosen = next(
+            (ln for ln in header if pii.scrub(ln.text, name_re) == ln.text and len(ln.text.split()) <= 10),
+            None,
+        )
+    if chosen is None:
+        return None
+    text = pii.identity_free_segments(chosen.text, name_re, location)
+    return (chosen.id, text) if pii.has_content(text) else None
+
+
+def pseudonymize_lines(lines: list[CVLine], cv: NormalizedCV) -> list[CVLine]:
+    """CV lines without identity: what is sent to Claude and verified.
+
+    Pure function. Line ids are kept (gaps where lines are dropped), so the
+    rewrites Claude anchors on them are checked against the same text.
+    ``cv`` must be the parsed CV: its ``job_title`` is already cleaned.
+    """
+    name_re = pii.name_pattern(cv.header.name)
+    # cv.location may come from spaCy NER and be wrong ("IA" on the lot-4
+    # fixture): only a city read in the header or confirmed by a postal code.
+    city = cv.header.location or (cv.location if cv.postal_code else None)
+    title = _title_line(lines, cv.job_title, name_re, city)
+    out: list[CVLine] = []
+    for ln in lines:
+        if ln.section in _IDENTITY_SECTIONS:
+            if title is not None and ln.id == title[0]:
+                out.append(ln.model_copy(update={"text": title[1]}))
+            continue
+        text = pii.scrub(ln.text, name_re)
+        if text != ln.text and not pii.has_content(text):
+            continue  # a line that held nothing but contact details
+        out.append(ln if text == ln.text else ln.model_copy(update={"text": text}))
+    return out
 
 
 def _date_span(start: str | None, end: str | None) -> str:

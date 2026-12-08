@@ -386,3 +386,21 @@ def test_location_hyphenated_city(pipeline):
     cv = NormalizedCV(raw_text=raw, header=CVHeader(name="Martin Dupont"))
     parsed = pipeline.parse_normalized(cv)
     assert parsed.location == "Saint-Étienne"
+
+
+# ---------------------------------------------------------------------------
+# job_title nettoyé à sa création (audit RGPD 2026-12-08)
+# ---------------------------------------------------------------------------
+
+
+def test_parse_normalized_cleans_job_title_but_keeps_location_from_raw_title(pipeline):
+    """Nom, téléphone et e-mail retirés du titre ; la ville collée au titre brut
+    reste lue par la cascade de localisation."""
+    from src.core.schemas import CVHeader, NormalizedCV
+
+    noisy = "alex martin data scientist 06 00 00 00 00 alexmartinexamplecom 59170 Croix"
+    cv = NormalizedCV(header=CVHeader(name="Data Science", title=noisy), raw_text="data scientist")
+    parsed = pipeline.parse_normalized(cv)
+
+    assert parsed.job_title == "data scientist"
+    assert parsed.location == "Croix" and parsed.postal_code == "59170"

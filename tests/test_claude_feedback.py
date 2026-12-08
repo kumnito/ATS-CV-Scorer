@@ -776,3 +776,63 @@ def test_live_feedback_defects_are_all_treated(fixture_cv):
     # announced as a suggestion.
     assert result.report.suggestions_retirees == 1
     assert result.stats.strengths_removed == 1
+
+
+# ── Pseudonymisation of what is sent (audit RGPD 2026-12-08) ─────────────────
+
+
+def _identity_cv() -> NormalizedCV:
+    from src.core.schemas import CVHeader
+
+    # Same ids as _LINES (the reports cite them); the contact line comes last.
+    rows = [("header", "Sam LEROY", 0)] + _LINES[1:] + [
+        ("contact", "sam.leroy@example.com | 06 00 00 00 00 | 59000 Lille | linkedin.com/in/sam-leroy-demo", None),
+    ]
+    rows[4] = ("projects", "- Scoring sémantique CV / offre avec MiniLM, démo sur samleroy.dev", 0)
+    return _make_parsed_cv().model_copy(
+        update={
+            "header": CVHeader(name="Sam LEROY", email="sam.leroy@example.com", phone="06 00 00 00 00"),
+            "job_title": "AI Engineer",
+            "section_lines": [
+                CVLine(id=f"L{i:02d}", text=t, section=s, entry=e) for i, (s, t, e) in enumerate(rows, 1)
+            ],
+        }
+    )
+
+
+class TestPseudonymisation:
+    def test_prompt_holds_no_identity_but_keeps_the_title(self):
+        _, client = _run([_response(_report())], cv=_identity_cv())
+        sent = _user_msg(client) + str(client.messages.parse.call_args.kwargs["system"])
+
+        for secret in ("LEROY", "Leroy", "sam.leroy", "06 00 00 00 00", "59000", "linkedin.com", "samleroy.dev"):
+            assert secret not in sent
+        assert "L02 [en-tête] AI Engineer — IA générative" in sent
+        assert "L01 " not in sent and "L14 " not in sent
+        assert "- Scoring sémantique CV / offre avec MiniLM, démo sur [URL]" in sent
+
+    def test_rewrite_is_verified_against_the_pseudonymised_line(self):
+        # Claude saw "[URL]": a rewrite citing that text is anchored, not a mismatch.
+        rw = RewriteItem(
+            lignes=["L05"],
+            avant="Scoring sémantique CV / offre avec MiniLM, démo sur [URL]",
+            apres="Scoring sémantique avec MiniLM, CV / offre, démo sur [URL]",
+        )
+        result, client = _run([_response(_report(rewrite=rw))], cv=_identity_cv())
+        assert client.messages.parse.call_count == 1
+        assert result.stats.first_flagged == 0
+        assert result.report.suggestions_retirees == 0
+
+    def test_criteria_evidence_is_scrubbed(self):
+        criteria = _make_criteria_results()
+        criteria[0] = criteria[0].model_copy(update={"evidence": ["Contact : sam.leroy@example.com"]})
+        with patch("src.services.claude_feedback.anthropic.Anthropic") as mock_anthropic:
+            client = MagicMock()
+            client.messages.parse.side_effect = [_response(_report())]
+            mock_anthropic.return_value = client
+            ClaudeFeedback(api_key="sk-test").generate_result(
+                _identity_cv(), OFFER, _make_scoring_result(),
+                sector_result=_make_sector_result(), criteria_results=criteria,
+            )
+        assert "sam.leroy@example.com" not in _user_msg(client)
+        assert "Contact : [E-MAIL]" in _user_msg(client)

@@ -17,7 +17,7 @@ synth_fr_cuisinier.pdf,fr,Hôtellerie & Restauration,Hôtellerie & Restauration,
 synth_fr_data_analyst.pdf,fr,Informatique & Digital,Informatique & Digital,0.54,data_analyst,oui,oui,75,85,Solide,Solide,10
 synth_fr_infirmier.pdf,fr,Santé & Social,Générique,0.04,non_detecte,non,non,45,85,À renforcer,Solide,40
 synth_fr_infirmier_long.pdf,fr,Santé & Social,Générique,0.0,non_detecte,non,non,60,100,Correct,Solide,40
-synth_fr_macon.pdf,fr,BTP & Construction,BTP & Construction,0.43,macon,oui,oui,35,80,À renforcer,Solide,45
+synth_fr_macon.pdf,fr,BTP & Construction,BTP & Construction,0.39,macon,oui,oui,35,80,À renforcer,Solide,45
 synth_fr_preparateur_commandes.pdf,fr,Transport & Logistique,Transport & Logistique,0.4,preparateur_commandes,oui,oui,55,85,Correct,Solide,30
 synth_reconversion_fr.pdf,fr,Informatique & Digital,Générique,0.04,non_detecte,non,non,55,85,Correct,Solide,30
 synth_single_column_backend_engineer.pdf,en,Informatique & Digital,Informatique & Digital,0.38,devops,oui,oui,85,100,Solide,Solide,15

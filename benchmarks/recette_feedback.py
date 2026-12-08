@@ -18,6 +18,9 @@ Sorties (jamais committées) : benchmarks/private/results/recette_4c/
 Usage :
   .venv/bin/python benchmarks/recette_feedback.py --dry-run   # prompts seuls, 0 appel
   .venv/bin/python benchmarks/recette_feedback.py [--only cv_v6 fixture] [--repeat 2]
+  .venv/bin/python benchmarks/recette_feedback.py --only synth_two --out rgpd_b --dump-requests
+      --dump-requests : écrit <cas>_requests.md, le contenu exact de chaque requête
+      envoyée à l'API (system + messages), pour contrôler ce qui part vers Claude.
 """
 
 from __future__ import annotations
@@ -64,7 +67,10 @@ def main() -> None:
     ap.add_argument("--only", nargs="*", help="noms de cas (préfixes)")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--out", default=OUT.name, help="sous-dossier de benchmarks/private/results/")
+    ap.add_argument("--dump-requests", action="store_true")
     args = ap.parse_args()
+    out_dir = OUT.parent / args.out
 
     from src.core.lexicons import init_lexicons
 
@@ -72,19 +78,28 @@ def main() -> None:
     from src.core.budget_guard import BudgetGuard
     from src.services import claude_feedback
     from src.services.claude_feedback import ClaudeFeedback, _build_user_content
-    from src.services.cv_evidence import CVEvidence, get_section_lines, keyword_evidence
+    from src.services.cv_evidence import CVEvidence, get_section_lines, keyword_evidence, pseudonymize_lines
     from src.services.cv_quality_scorer import CVQualityScorer
     from src.services.cv_transformer import CVTransformer
     from src.services.nlp_pipeline import NLPPipeline
     from src.services.sector_detector import SectorDetector
     from src.services.semantic_scorer import SemanticScorer, extract_jd_keywords
 
-    OUT.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     # Quota isolé : la recette ne touche pas au compteur local de l'app.
-    claude_feedback.budget_guard = BudgetGuard(limit=300, path=OUT / "quota.json")
+    claude_feedback.budget_guard = BudgetGuard(limit=300, path=out_dir / "quota.json")
     transformer, nlp, detector = CVTransformer(), NLPPipeline(), SectorDetector()
     quality, scorer = CVQualityScorer(), SemanticScorer()
     service = None if args.dry_run else ClaudeFeedback()
+    requests: list[dict] = []
+    if service is not None and args.dump_requests:
+        real_parse = service.client.messages.parse
+
+        def recording_parse(**kwargs):
+            requests.append(kwargs)
+            return real_parse(**kwargs)
+
+        service.client.messages.parse = recording_parse
 
     rows = []
     selected = [c for c in cases() if not args.only or any(c[0].startswith(p) for p in args.only)]
@@ -94,7 +109,7 @@ def main() -> None:
         report = quality.score(parsed, sector_result=sector)
         scoring = scorer.score(parsed, offer, company_name=company)
         if args.dry_run:
-            lines = get_section_lines(parsed)
+            lines = pseudonymize_lines(get_section_lines(parsed), parsed)
             ev = CVEvidence.from_lines(lines)
             kw = keyword_evidence(extract_jd_keywords(offer, company), ev)
             prompt = _build_user_content(parsed, offer, scoring, lines, kw, ev, sector, report.criteria_results)
@@ -110,6 +125,9 @@ def main() -> None:
                 criteria_results=report.criteria_results, company=company,
             )
             wall = time.perf_counter() - start
+            if args.dump_requests:
+                (out_dir / f"{tag}_requests.md").write_text(_requests_md(tag, requests), encoding="utf-8")
+                requests.clear()
             st = result.stats
             cost = (
                 st.input_tokens * PRICE_IN + st.output_tokens * PRICE_OUT
@@ -134,7 +152,7 @@ def main() -> None:
                 f"### Brouillon {i + 1}\n```json\n{d.model_dump_json(indent=1)}\n```" for i, d in enumerate(result.drafts)
             )
             violations = "\n".join(f"- {v}" for v in result.first_violations) or "- aucune"
-            (OUT / f"{tag}.md").write_text(
+            (out_dir / f"{tag}.md").write_text(
                 f"# {tag}\n\n```\n{json.dumps(row, ensure_ascii=False, indent=1)}\n```\n\n"
                 f"## Feedback affiché\n\n{result.markdown}\n\n## Violations du premier tour\n\n{violations}\n\n"
                 f"## Brouillons de Claude\n\n{drafts}\n",
@@ -173,8 +191,26 @@ def main() -> None:
         "max_wall_s": max(r["wall_s"] for r in rows),
         "rows": rows,
     }
-    (OUT / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+    (out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps({k: v for k, v in summary.items() if k != "rows"}, indent=1))
+
+
+def _text_of(content) -> str:
+    if isinstance(content, str):
+        return content
+    return "\n".join(block.get("text", "") for block in content)
+
+
+def _requests_md(tag: str, requests: list[dict]) -> str:
+    """Exact content of each request sent to the API (model, system, messages)."""
+    out = [f"# {tag} — requêtes envoyées à l'API Anthropic\n"]
+    for i, kw in enumerate(requests, 1):
+        out.append(f"## Requête {i} — modèle {kw['model']}, max_tokens {kw['max_tokens']}, "
+                   f"format {kw['output_format'].__name__}\n")
+        out.append(f"### system\n\n```\n{_text_of(kw['system'])}\n```\n")
+        for j, m in enumerate(kw["messages"], 1):
+            out.append(f"### message {j} ({m['role']})\n\n```\n{_text_of(m['content'])}\n```\n")
+    return "\n".join(out)
 
 
 if __name__ == "__main__":

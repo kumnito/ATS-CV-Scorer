@@ -21,6 +21,7 @@ from src.services.cv_evidence import (
     get_section_lines,
     keyword_evidence,
     origin_of,
+    pseudonymize_lines,
     section_lines_from_structured,
 )
 from src.services.cv_transformer import (
@@ -357,3 +358,80 @@ def test_rewrite_adding_an_elision_is_not_a_new_term():
     rw = Rewrite(("L01",), "Préparation des commandes et contrôle qualité",
                  "Contrôle qualité des commandes jusqu'à la préparation, lorsqu'il y a préparation")
     assert verify_rewrite(rw, ev, []) == []
+
+
+# ── Pseudonymisation of the lines sent to Claude (audit RGPD 2026-12-08) ─────
+
+
+def _identity_cv(**header) -> NormalizedCV:
+    rows = [
+        ("header", "Alex MARTIN", None),
+        ("header", "Data Analyst - Croix, France", None),
+        ("header", "alex.martin@example.com · 06 00 00 00 00 · 59170 Croix", None),
+        ("contact", "linkedin.com/in/alex-martin-demo", None),
+        ("summary", "Data analyst, portfolio sur alexmartin.dev, joignable au 06 00 00 00 00.", 0),
+        ("experience", "Data Analyst - Distrinord", 0),
+        ("experience", "- Tableaux de bord Power BI pour 12 magasins", 0),
+        ("experience", "- Référent : M. MARTIN", 0),
+        ("unknown", "alex.martin@example.com", None),
+    ]
+    return NormalizedCV(
+        raw_text="x",
+        header=CVHeader(name="Alex MARTIN", **header),
+        job_title="Data Analyst",
+        section_lines=[CVLine(id=f"L{i:02d}", text=t, section=s, entry=e) for i, (s, t, e) in enumerate(rows, 1)],
+    )
+
+
+def test_pseudonymize_keeps_only_the_title_of_the_header():
+    cv = _identity_cv(location="Croix")
+    out = {ln.id: ln for ln in pseudonymize_lines(cv.section_lines, cv)}
+
+    assert "L01" not in out and "L03" not in out and "L04" not in out  # name, contact line, contact section
+    assert out["L02"].text == "Data Analyst"  # city and country dropped
+    assert "L09" not in out  # a line that held nothing but an e-mail
+
+
+def test_pseudonymize_scrubs_every_other_line_and_keeps_ids():
+    cv = _identity_cv()
+    out = {ln.id: ln for ln in pseudonymize_lines(cv.section_lines, cv)}
+
+    assert out["L05"].text == "Data analyst, portfolio sur [URL], joignable au [TÉL]."
+    assert out["L07"].text == "- Tableaux de bord Power BI pour 12 magasins"  # unchanged
+    assert out["L08"].text == "- Référent : M. [NOM]"
+    assert out["L06"].entry == 0 and out["L06"].section == "experience"
+    assert cv.section_lines[4].text.startswith("Data analyst, portfolio sur alexmartin.dev")  # input untouched
+
+
+def test_pseudonymize_falls_back_to_the_line_after_the_name_without_job_title():
+    cv = _identity_cv().model_copy(update={"job_title": None})
+    out = {ln.id: ln for ln in pseudonymize_lines(cv.section_lines, cv)}
+    assert out["L02"].text == "Data Analyst"
+
+
+def test_pseudonymize_drops_whole_header_when_the_name_is_unknown():
+    # hf corpus: header.name is a category, the real name sits in a header line.
+    cv = _identity_cv().model_copy(
+        update={"job_title": None, "header": CVHeader(name="Data Science")}
+    )
+    kept = {ln.section for ln in pseudonymize_lines(cv.section_lines, cv)}
+    assert "header" not in kept and "contact" not in kept
+
+
+@pytest.mark.parametrize(
+    "pdf",
+    ["sample_cv_ml_engineer_junior.pdf", "synth_two_columns_simple.pdf", "synth_ai_engineer_genai.pdf"],
+)
+def test_pseudonymized_fixture_lines_hold_no_contact_detail(transformer, pdf):
+    from src.core.lexicons import init_lexicons
+    from src.services.nlp_pipeline import NLPPipeline
+
+    init_lexicons()
+    cv = NLPPipeline().parse_normalized(transformer.transform(str(FIXTURES / pdf), allow_vision=False))
+    text = "\n".join(ln.text for ln in pseudonymize_lines(get_section_lines(cv), cv))
+    surname = cv.header.name.split()[-1]
+
+    assert "@" not in text
+    assert not re.search(r"\d{2}[ .]\d{2}[ .]\d{2}[ .]\d{2}", text)
+    assert "linkedin.com" not in text
+    assert surname.lower() not in text.lower()

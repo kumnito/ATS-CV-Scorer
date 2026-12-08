@@ -3,7 +3,11 @@
 import logging
 import time
 
-logging.basicConfig(level=logging.INFO, format="%(name)s | %(levelname)s | %(message)s")
+from src.core.logging_setup import configure_logging, quiet_http_loggers
+
+# Before any other import: httpx logs each request URL (job title, city, API
+# keys) at INFO — raised to WARNING here (RGPD recette 2026-12-08).
+configure_logging()
 logger = logging.getLogger(__name__)
 
 import gradio as gr
@@ -36,6 +40,9 @@ from src.ui.privacy_notice import (
     PRIVACY_SUMMARY_MD,
 )
 from src.ui.upload_cleanup import delete_uploaded_file, transform_then_delete
+
+# Again after the imports: a library may have reset these levels on import.
+quiet_http_loggers()
 
 
 def _patch_gradio_client_bool_schema() -> None:

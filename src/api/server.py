@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from src.core.budget_guard import budget_guard
 from src.core.config import settings
 from src.core.lexicons import init_lexicons
+from src.core.logging_setup import quiet_http_loggers
 from src.core.schemas import ATSResponse, RankedJobMatch
 from src.services.claude_feedback import (
     ClaudeBudgetExceeded,
@@ -35,6 +36,8 @@ app.add_middleware(
 )
 
 init_lexicons()
+# httpx logs each request URL (job title, city, API keys) at INFO.
+quiet_http_loggers()
 
 _cv_transformer = CVTransformer()
 _nlp_pipeline = NLPPipeline()

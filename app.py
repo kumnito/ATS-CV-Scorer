@@ -39,6 +39,7 @@ from src.ui.privacy_notice import (
     PRIVACY_DETAILS_MD,
     PRIVACY_SUMMARY_MD,
 )
+from src.ui.safe_handler import UNEXPECTED_ERROR_MD, safe_handler
 from src.ui.upload_cleanup import delete_uploaded_file, transform_then_delete
 
 # Again after the imports: a library may have reset these levels on import.
@@ -901,6 +902,26 @@ def _format_cv_context_strip(parsed_cv, report: CVQualityReport) -> str:
 _PHASE_C_RESET = ("", "", gr.update(value=None), None, None)
 
 
+def _upload_error_outputs(cv_file, vision_calls, consent):
+    """Outputs of on_cv_upload after an unexpected error: analysis reset,
+    generic message, uploaded file deleted if still there."""
+    name = getattr(cv_file, "name", None)
+    if name:
+        delete_uploaded_file(name, remove_empty_parent=True)
+    return (
+        UNEXPECTED_ERROR_MD, "", "",
+        None, None, None,
+        UNEXPECTED_ERROR_MD,
+        gr.update(interactive=False),
+        gr.update(value=""),
+        vision_calls, None, "", "",
+        *_PHASE_C_RESET,
+        get_pipeline_html(active_stage=None),
+        "",
+    )
+
+
+@safe_handler(_upload_error_outputs)
 def on_cv_upload(cv_file, vision_calls, consent):
     _reset = (
         "", "", "",          # quality_md, timeline_md, profile_md
@@ -1246,6 +1267,7 @@ def _location_display(result) -> str:
     return f"{result.location_used}{radius}"
 
 
+@safe_handler(lambda *args, **kwargs: _search_reset_outputs(UNEXPECTED_ERROR_MD))
 def on_search(parsed_cv, region, title_override, cv_embedding, active_providers, consent):
     if not consent:
         return _search_reset_outputs(CONSENT_REQUIRED_MD)
@@ -1339,7 +1361,12 @@ _ANALYZE_STAGE_MD = {
 }
 
 
+def _analyze_error_outputs(parsed_cv, matches, feedback_calls, *args, **kwargs):
+    return gr.update(value=UNEXPECTED_ERROR_MD, visible=True), feedback_calls
+
+
 def _make_analyze_handler(index: int):
+    @safe_handler(_analyze_error_outputs)
     def _analyze_one(parsed_cv, matches, feedback_calls, sector_result, quality_report, consent):
         if not consent:
             yield gr.update(value=CONSENT_REQUIRED_MD, visible=True), feedback_calls

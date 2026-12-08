@@ -23,10 +23,10 @@ dev: install
 test: install-dev
 	$(VENV)/bin/pytest tests/ -v
 
-lint: install
+lint: install-dev
 	$(VENV)/bin/ruff check src/ tests/
 
-format: install
+format: install-dev
 	$(VENV)/bin/ruff format src/ tests/
 
 update-lexicons: install

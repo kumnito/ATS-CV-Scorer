@@ -96,9 +96,11 @@ def test_find_jobs_uses_orchestrator_not_legacy_service():
     """Vérifie que /find-jobs passe par _orchestrator (multi-sources) et non job_search legacy."""
     client = TestClient(app)
     call_count = {"n": 0}
+    seen_providers = []
 
     def _tracking_search(query, location=None, distance=None, max_results=20, active_providers=None):
         call_count["n"] += 1
+        seen_providers.append(active_providers)
         return [
             JobListing(
                 title="DevOps Engineer",
@@ -106,12 +108,15 @@ def test_find_jobs_uses_orchestrator_not_legacy_service():
                 location="Paris",
                 description="CI/CD pipeline management.",
                 url="https://example.com/job/devops",
-                source="jooble",
+                source="adzuna",
                 source_color="#10b981",
             )
         ]
 
-    with patch("src.api.server._orchestrator.search", side_effect=_tracking_search):
+    with (
+        patch("src.api.server._orchestrator.search", side_effect=_tracking_search),
+        patch("src.api.server.settings.jooble_enabled_by_default", False),
+    ):
         with open(FIXTURE_PDF, "rb") as fh:
             response = client.post(
                 "/find-jobs",
@@ -123,6 +128,8 @@ def test_find_jobs_uses_orchestrator_not_legacy_service():
     assert call_count["n"] >= 1
     payload = response.json()
     assert len(payload) >= 1
+    # Jooble désactivée par défaut : /find-jobs ne l'interroge pas.
+    assert all("jooble" not in providers for providers in seen_providers)
 
 
 def test_score_returns_503_when_claude_feedback_fails():

@@ -20,9 +20,34 @@ def test_notice_states_transfer_retention_and_rights():
     assert "retrait" in PRIVACY_DETAILS_MD
 
 
-def test_notice_keeps_markers_for_the_controller():
-    # Base légale et contact : à remplir par le responsable du traitement.
-    assert PRIVACY_DETAILS_MD.count("[À VALIDER") >= 3
+def test_notice_has_no_pending_marker():
+    for text in (PRIVACY_SUMMARY_MD, PRIVACY_DETAILS_MD, CONSENT_LABEL):
+        assert "VALIDER" not in text
+
+
+def test_notice_names_controller_contact_and_legal_basis():
+    # Contact donné deux fois : responsable du traitement et exercice des droits.
+    assert PRIVACY_DETAILS_MD.count("mailto:kumnito@gmail.com") == 2
+    assert "Kumnito PEN" in PRIVACY_DETAILS_MD
+    assert "consentement (article 6.1.a du RGPD)" in PRIVACY_DETAILS_MD
+
+
+def test_notice_states_jooble_is_opt_in():
+    # Jooble désactivée par défaut (job_providers.defaults) : l'encart le dit.
+    for text in (PRIVACY_SUMMARY_MD, PRIVACY_DETAILS_MD):
+        assert "Jooble** (siège en Ukraine)" in text
+        assert "désactivée par défaut" in text
+    assert "Jooble si j'active cette source" in CONSENT_LABEL
+
+
+def test_notice_hugging_face_without_transfer_mechanism():
+    assert (
+        "hébergeur de l'application, établi aux États-Unis ; le fichier PDF y est traité "
+        "le temps de l'extraction puis supprimé"
+    ) in PRIVACY_DETAILS_MD
+    transfers = PRIVACY_DETAILS_MD.split("**Transferts hors de l'Union européenne :**")[1]
+    transfers = transfers.split("**Durées de conservation :**")[0]
+    assert "Hugging Face" not in transfers
 
 
 def test_notice_matches_the_pseudonymised_flow():

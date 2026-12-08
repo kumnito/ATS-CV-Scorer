@@ -19,6 +19,7 @@ from src.services.cv_quality_scorer import CVQualityScorer
 from src.services.cv_transformer import CVTransformer
 from src.services.job_matcher import find_matching_jobs
 from src.services.job_providers.adzuna import AdzunaProvider
+from src.services.job_providers.defaults import default_active_providers
 from src.services.job_providers.jooble import JoobleProvider
 from src.services.job_providers.orchestrator import JobSearchOrchestrator
 from src.services.nlp_pipeline import NLPPipeline
@@ -144,6 +145,10 @@ async def find_jobs(
 
         parsed_cv = _nlp_pipeline.parse_normalized(normalized_cv)
         result = find_matching_jobs(
-            parsed_cv, _orchestrator, _semantic_scorer, max_results=max_results
+            parsed_cv,
+            _orchestrator,
+            _semantic_scorer,
+            max_results=max_results,
+            active_providers=default_active_providers(settings),
         )
         return result.matches

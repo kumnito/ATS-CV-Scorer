@@ -206,7 +206,7 @@ Réutilise le CV déjà parsé. Pas de re-traitement PDF.
 | Provider | Couverture | Auth |
 |---|---|---|
 | **Adzuna** | FR natif | `ADZUNA_ID` + `ADZUNA_API_KEY` |
-| **Jooble** | International | `JOOBLE_API_KEY` |
+| **Jooble** (siège en Ukraine) | International — **désactivée par défaut**, cochée par l'utilisateur dans « Sources actives » | `JOOBLE_API_KEY` (+ `JOOBLE_ENABLED_BY_DEFAULT=true` pour la pré-cocher) |
 | **France Travail** | Pôle Emploi officiel | OAuth2 client credentials (`FRANCE_TRAVAIL_CLIENT_ID` / `_SECRET`) |
 
 - Disponibilité vérifiée en parallèle (`ThreadPoolExecutor`) au chargement de l'onglet.
@@ -306,11 +306,14 @@ Le texte affiché aux utilisateurs avant le dépôt est dans `src/ui/privacy_not
 
 | Destinataire | Données | Déclencheur |
 |---|---|---|
-| Hugging Face (hébergeur) | PDF déposé, le temps de l'extraction ; analyse en mémoire (`gr.State`) | dépôt |
+| Hugging Face (hébergeur, établi aux États-Unis) | PDF déposé, traité le temps de l'extraction puis supprimé ; analyse en mémoire (`gr.State`) | dépôt |
 | Anthropic Ireland Limited, Claude Sonnet (traitement pouvant avoir lieu aux États-Unis) | 6 000 premiers caractères du CV en lignes numérotées, **coordonnées retirées avant l'envoi** (voir ci-dessous), `job_title` nettoyé, compétences par origine, offre (2 000 caractères) et ses mots-clés, scores, critères KO | clic sur « Analyser cette offre » (+ une régénération au plus) |
 | Anthropic Ireland Limited, Claude Haiku | `job_title` nettoyé | dépôt (donc après consentement), si le secteur n'est pas détecté |
-| Adzuna, Jooble | intitulé de poste (modifiable), code postal + ville ou région | recherche |
+| Adzuna | intitulé de poste (modifiable), code postal + ville ou région | recherche |
+| Jooble (siège en Ukraine) | intitulé de poste (modifiable), code postal + ville ou région | recherche, **seulement si l'utilisateur coche la source** (désactivée par défaut) |
 | France Travail | intitulé de poste, numéro de département | recherche |
+
+**Jooble désactivée par défaut.** `job_providers/defaults.default_active_providers` : la case Jooble de « Sources actives » est décochée, et `/find-jobs` ne l'interroge pas, sauf si `JOOBLE_ENABLED_BY_DEFAULT=true`. L'encart l'annonce : ne pas l'activer par défaut sur le Space sans mettre l'encart à jour.
 
 **Ce qui part vers Claude (feedback).** `cv_evidence.pseudonymize_lines`, fonction pure appliquée dans `ClaudeFeedback.iter_feedback`, sur les lignes `section_lines` :
 
@@ -380,7 +383,7 @@ Thème custom `gr.themes.Base` (indigo/slate, Inter + JetBrains Mono) + CSS inje
 cp .env.example .env
 # Renseigner dans .env :
 # ANTHROPIC_API_KEY, ADZUNA_ID, ADZUNA_API_KEY
-# (optionnel) JOOBLE_API_KEY
+# (optionnel) JOOBLE_API_KEY — Jooble reste décochée par défaut ; JOOBLE_ENABLED_BY_DEFAULT=true la pré-coche
 # (optionnel) FRANCE_TRAVAIL_CLIENT_ID, FRANCE_TRAVAIL_CLIENT_SECRET
 # (optionnel, local uniquement — jamais sur le Space, voir « Confidentialité ») VISION_LLM_ENABLED=true
 

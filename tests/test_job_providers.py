@@ -1,7 +1,9 @@
 import httpx
 
+from src.core.config import Settings
 from src.core.schemas import JobListing
 from src.services.job_providers.adzuna import AdzunaProvider
+from src.services.job_providers.defaults import default_active_providers
 from src.services.job_providers.france_travail import (
     FranceTravailProvider,
     _extract_department_code,
@@ -510,3 +512,35 @@ def test_france_travail_errors_never_log_query(caplog):
     logged = _logged(caplog)
     assert "HTTP 429" in logged
     assert "Alex" not in logged and "Martin" not in logged
+
+
+# ── Sources actives par défaut (Jooble désactivée, encart RGPD) ──────────────
+
+
+def _settings(**overrides):
+    values = {
+        "jooble_api_key": "",
+        "jooble_enabled_by_default": False,
+        "france_travail_client_id": "",
+        "france_travail_client_secret": "",
+    }
+    values.update(overrides)
+    return Settings(_env_file=None, **values)
+
+
+def test_jooble_disabled_by_default_even_with_a_key():
+    assert _settings().jooble_enabled_by_default is False
+    cfg = _settings(jooble_api_key="fake-key")
+    assert default_active_providers(cfg) == ["adzuna"]
+
+
+def test_jooble_opt_in_through_settings():
+    cfg = _settings(jooble_api_key="fake-key", jooble_enabled_by_default=True)
+    assert default_active_providers(cfg) == ["adzuna", "jooble"]
+    # Sans clé, l'opt-in ne coche rien.
+    assert default_active_providers(_settings(jooble_enabled_by_default=True)) == ["adzuna"]
+
+
+def test_france_travail_active_when_configured():
+    cfg = _settings(france_travail_client_id="id", france_travail_client_secret="secret")
+    assert default_active_providers(cfg) == ["adzuna", "france_travail"]

@@ -14,7 +14,7 @@ feedback IA Claude. Déployé sur Hugging Face Spaces.
 | Détection secteur | MiniLM cosine sim · 134 profils · 23 secteurs (`sector_registry.py`) |
 | Scoring ATS | `CVQualityScorer` — critères pondérés par profil sectoriel |
 | Feedback IA | Anthropic Claude `claude-sonnet-4-6` · prompt sectoriel · réponse FR |
-| Recherche d'offres | Adzuna (`ADZUNA_ID`/`ADZUNA_API_KEY`) · Jooble · France Travail OAuth2 |
+| Recherche d'offres | Adzuna (`ADZUNA_ID`/`ADZUNA_API_KEY`) · Jooble (désactivée par défaut) · France Travail OAuth2 |
 | API REST | FastAPI v0.3.0 (`src/api/server.py`) — `/score`, `/find-jobs`, `/health` — **local uniquement, non déployée sur le Space** |
 | UI | Gradio 4.44 (`app.py`) — 2 onglets, thème Tech Dashboard custom |
 
@@ -59,6 +59,7 @@ src/
       france_travail.py    — FranceTravailProvider (OAuth2)
       oauth2_token_manager.py — cache token thread-safe
       orchestrator.py      — JobSearchOrchestrator (fan-out parallèle)
+      defaults.py          — default_active_providers() : sources cochées par défaut (UI et /find-jobs)
   api/
     server.py              — FastAPI : /score (pipeline complet), /find-jobs, /health
   ui/
@@ -95,7 +96,7 @@ benchmarks/
 
 - `make lint` / `make format` couvrent `src/` et `tests/` uniquement — **pas `app.py`** (code legacy non formaté par ruff). `src/ui/` est couvert.
 - **Bridge JS pipeline diagram** : injecter du JS persistant via `gr.Blocks(head=f"<script>{JS}</script>")`, **jamais** `gr.Blocks(js=...)` — le paramètre `js=` en Gradio 4.44 passe le code via `new Function()` et brise silencieusement les event handlers (aucun upload ne fonctionne).
-- **RGPD (audit 2026-12-08)** : dépôt, recherche et feedback refusés sans la case de consentement (UI **et** handlers). Le PDF est supprimé dans un `finally` après l'extraction ; `delete_cache=(3600, 3600)` en filet. Logs : jamais de `job_title`, de requête, ni de `str(exc)` d'une erreur httpx (URL avec clés API) → `describe_http_error`. Toute évolution d'un flux de données se reporte dans `src/ui/privacy_notice.py` et la section « Confidentialité » du README. Tests : données fictives uniquement (`example.com`).
+- **RGPD (audit 2026-12-08)** : dépôt, recherche et feedback refusés sans la case de consentement (UI **et** handlers). Le PDF est supprimé dans un `finally` après l'extraction ; `delete_cache=(3600, 3600)` en filet. Logs : jamais de `job_title`, de requête, ni de `str(exc)` d'une erreur httpx (URL avec clés API) → `describe_http_error`. Toute évolution d'un flux de données se reporte dans `src/ui/privacy_notice.py` et la section « Confidentialité » du README. **Jooble (siège en Ukraine) est désactivée par défaut** (`default_active_providers`, `JOOBLE_ENABLED_BY_DEFAULT=false`) : l'encart l'annonce, ne pas la réactiver par défaut sans le modifier. Tests : données fictives uniquement (`example.com`).
 - **Ce qui part vers Claude** : `iter_feedback` envoie `pseudonymize_lines(get_section_lines(cv), cv)` — en-tête et contact retirés sauf la ligne de l'intitulé (segments sans ville ni nom), `pii.scrub` sur le reste. **Le vérificateur travaille sur ces mêmes lignes** (identifiants conservés) : ne jamais construire `CVEvidence` sur les lignes brutes dans le flux du feedback. `job_title` est nettoyé à sa création (`clean_job_title` dans `parse_normalized`) ; la cascade de localisation lit le titre brut. Vision reste désactivée (`VISION_LLM_ENABLED`, page 1 envoyée sans masquage ; avertissement au démarrage d'`app.py` si activée). Contrôle : `recette_feedback.py --dump-requests` écrit le contenu exact des requêtes.
 - Secrets : `.env` (jamais commité), `.env.example` reste vide. **Ne jamais afficher la valeur d'un secret** (`cut -d'=' -f1` pour vérifier la présence, jamais `cat`/`grep` sur les valeurs).
 - pydantic-settings mappe `nom_du_champ` ↔ `NOM_DU_CHAMP` (insensible à la casse, sans préfixe).
@@ -214,7 +215,7 @@ Le LLM ne juge plus lui-même si une suggestion est fidèle au CV : un vérifica
 
 ## État actuel
 
-- **687 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`) ; vérificateur de reformulations couvert par `synth_ai_engineer_genai.pdf` (`generate_ai_engineer_cv.py`) ; feedback vérifié (4c) couvert par un faux client (`tests/test_claude_feedback.py`).
+- **693 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`) ; vérificateur de reformulations couvert par `synth_ai_engineer_genai.pdf` (`generate_ai_engineer_cv.py`) ; feedback vérifié (4c) couvert par un faux client (`tests/test_claude_feedback.py`).
 - **Benchmark sectoriel** : mesure la **justesse** (secteur détecté ∈ secteurs attendus de `corpus_labels.json`, `non_detecte` = faux), et non le seul taux de détection. Sur 25 CVs : secteur juste 64 % (16/25 ; 71 % EN, 55 % FR), précision parmi les CVs détectés 89 %. Objectif ≥ 80 % non atteint. `make benchmark-sectoriel` génère `tests/fixtures/benchmark_sectoriel.csv`.
 - **Déployé** : HF Spaces `voroman/ats-cv-scorer`, remote `hf`.
 - **Keep-alive HF** : `.github/workflows/keep-alive.yml` — ping de `/` toutes les 6h (le Space `cpu-basic` s'endort après 48h d'inactivité). `workflow_dispatch` pour un ping manuel. Seul workflow du repo — **il n'y a pas de CI GitHub** (tests/lint restent locaux via `make test` / `make lint`). GitHub désactive les workflows `schedule` sur les repos publics après 60 jours sans commit : si le Space s'endort, vérifier d'abord l'onglet Actions.

@@ -3,8 +3,7 @@
 Deux niveaux : un résumé toujours visible au-dessus du dépôt, et le détail
 (destinataires, durées, droits) dans un accordéon. Le texte décrit le
 comportement réel du code : il doit être mis à jour avec lui (README, section
-« Confidentialité », même contenu). Les marqueurs [À VALIDER] relèvent du
-responsable du traitement.
+« Confidentialité », même contenu).
 """
 
 NOTICE_UPDATED = "8 décembre 2026"
@@ -22,8 +21,10 @@ en mémoire le temps de votre session : rien n'est enregistré en base de donné
 seulement quand vous cliquez sur « Analyser cette offre ». Il reçoit aussi \
 l'intitulé de poste lu sur votre CV au dépôt, si le métier n'est pas reconnu. \
 Selon sa politique publiée, Anthropic supprime ces données sous 30 jours.
-- **Adzuna, Jooble et France Travail** reçoivent l'intitulé de poste et votre \
-localisation quand vous lancez une recherche d'offres.
+- **Adzuna et France Travail** reçoivent l'intitulé de poste et votre \
+localisation quand vous lancez une recherche d'offres. **Jooble** (siège en \
+Ukraine) les reçoit aussi, seulement si vous activez cette source : elle est \
+désactivée par défaut.
 
 Vous pouvez retirer votre consentement à tout moment en décochant la case : \
 l'analyse en cours est alors effacée. Détail des destinataires, des durées et \
@@ -31,13 +32,14 @@ de vos droits ci-dessous.
 """
 
 PRIVACY_DETAILS_MD = f"""\
-**Responsable du traitement :** Kumnito PEN — contact : [À VALIDER : adresse e-mail dédiée]
+**Responsable du traitement :** Kumnito PEN — contact : [kumnito@gmail.com](mailto:kumnito@gmail.com)
 
 **Finalité :** évaluer la lisibilité de votre CV par les logiciels de recrutement \
 (ATS), détecter votre secteur, rechercher des offres d'emploi correspondantes et, \
 à votre demande, rédiger un conseil personnalisé pour une offre.
 
-**Base légale :** [À VALIDER : consentement (article 6.1.a du RGPD), proposé]
+**Base légale :** consentement (article 6.1.a du RGPD), donné en cochant la case \
+ci-dessous et retirable à tout moment.
 
 **Données traitées :** le contenu du PDF que vous déposez (texte, et les \
 coordonnées qu'il contient : nom, e-mail, téléphone, adresse, liens), l'intitulé \
@@ -47,12 +49,15 @@ de poste et la région que vous saisissez.
 
 | Destinataire | Ce qu'il reçoit | Quand |
 |---|---|---|
-| **Hugging Face** (hébergeur de l'application, États-Unis) | le fichier PDF, le temps de l'extraction ; l'analyse, en mémoire | au dépôt, pendant la session |
+| **Hugging Face** : hébergeur de l'application, établi aux États-Unis ; le fichier PDF y est traité le temps de l'extraction puis supprimé | le fichier PDF ; l'analyse, en mémoire | au dépôt, pendant la session |
 | **Anthropic Ireland Limited** (modèle Claude ; traitement pouvant avoir lieu aux États-Unis) | le texte de votre CV, **coordonnées retirées avant l'envoi** (détail ci-dessous), l'intitulé de poste, les compétences repérées, le texte de l'offre (2 000 caractères), ses mots-clés et les scores calculés | à chaque clic sur « Analyser cette offre » (une seconde demande au plus, si une suggestion doit être corrigée) |
 | **Anthropic Ireland Limited** (modèle Claude ; traitement pouvant avoir lieu aux États-Unis) | l'intitulé de poste lu sur votre CV, sans nom, chiffres, e-mail ni adresse web, pour adapter les critères d'évaluation | au dépôt, seulement si le métier n'est pas reconnu |
 | **Adzuna** (Royaume-Uni) | l'intitulé de poste (modifiable avant la recherche) et la localisation : code postal et ville du CV, ou région choisie | à chaque recherche, si la source est active |
-| **Jooble** [À VALIDER : pays d'établissement] | l'intitulé de poste et la même localisation | à chaque recherche, si la source est active |
+| **Jooble** (siège en Ukraine) | l'intitulé de poste et la même localisation | à chaque recherche, **seulement si vous activez cette source** |
 | **France Travail** (France) | l'intitulé de poste et le numéro de département | à chaque recherche, si la source est active |
+
+**Jooble est désactivée par défaut :** elle ne reçoit rien tant que vous ne la \
+cochez pas dans « Sources actives » (onglet « Recherche d'offres »).
 
 **Ce que le texte envoyé à Anthropic contient :** les 6 000 premiers caractères de \
 votre CV, ligne par ligne, sans l'en-tête : votre nom, vos coordonnées et la ville \
@@ -70,8 +75,6 @@ Anthropic, sans masquage) est **désactivée** sur ce service.
 
 - **Anthropic :** clauses contractuelles types de la Commission européenne, intégrées \
 au contrat de sous-traitance (DPA) d'Anthropic.
-- **Hugging Face** (États-Unis) : [À VALIDER : contrat de sous-traitance et mécanisme \
-de transfert pour l'offre gratuite]
 - **Adzuna** (Royaume-Uni) : décision d'adéquation de la Commission européenne.
 
 **Durées de conservation :**
@@ -89,7 +92,7 @@ d'utilisation (conservé jusqu'à 2 ans). Elles ne servent pas à entraîner ses
 
 **Vos droits :** accès, rectification, effacement, limitation, opposition, et retrait \
 du consentement à tout moment (décocher la case efface l'analyse en cours). Pour les \
-exercer : [À VALIDER : adresse e-mail dédiée]. Vous pouvez adresser une réclamation \
+exercer : [kumnito@gmail.com](mailto:kumnito@gmail.com). Vous pouvez adresser une réclamation \
 à la CNIL ([https://www.cnil.fr](https://www.cnil.fr)).
 
 Ne déposez pas le CV d'une autre personne sans son accord.
@@ -100,7 +103,8 @@ Ne déposez pas le CV d'une autre personne sans son accord.
 CONSENT_LABEL = (
     "J'ai lu ces informations et j'accepte que mon CV soit analysé, et que les données "
     "décrites soient transmises à Anthropic Ireland Limited (traitement pouvant avoir lieu "
-    "aux États-Unis), Hugging Face, Adzuna, Jooble et France Travail."
+    "aux États-Unis), Hugging Face, Adzuna et France Travail, ainsi qu'à Jooble si "
+    "j'active cette source."
 )
 
 CONSENT_REQUIRED_MD = (

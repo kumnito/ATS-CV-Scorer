@@ -19,6 +19,7 @@ from src.services.cv_quality_scorer import CVQualityScorer
 from src.services.cv_transformer import CVTransformer
 from src.services.job_matcher import FRANCE_REGIONS, find_matching_jobs
 from src.services.job_providers.adzuna import AdzunaProvider
+from src.services.job_providers.defaults import default_active_providers
 from src.services.job_providers.france_travail import FranceTravailProvider
 from src.services.job_providers.jooble import JoobleProvider
 from src.services.job_providers.orchestrator import JobSearchOrchestrator
@@ -89,13 +90,7 @@ _PROVIDER_LABELS: dict[str, tuple[str, str]] = {
 
 
 def _default_active_providers() -> list[str]:
-    """Sources enabled by default: Adzuna always, others only if configured."""
-    active = ["adzuna"]
-    if settings.jooble_api_key:
-        active.append("jooble")
-    if settings.france_travail_client_id and settings.france_travail_client_secret:
-        active.append("france_travail")
-    return active
+    return default_active_providers(settings)
 
 logger.info("budget_guard | quota Claude global restant : %d/%d",
             budget_guard.get_remaining(), budget_guard.limit)
@@ -1475,12 +1470,14 @@ with gr.Blocks(
         # ── Onglet 2 : Recherche d'offres ─────────────────────────────────────
         with gr.Tab("🔍 Recherche d'offres"):
             gr.Markdown(
-                "Recherchez des offres correspondant à votre profil via **Adzuna**, "
-                "**Jooble** et **France Travail**, scorées automatiquement par similarité "
-                "sémantique : la recherche leur envoie l'intitulé de poste et votre "
-                "localisation. Demandez ensuite un **feedback Claude personnalisé** pour "
-                "une offre : chaque clic sur « Analyser cette offre » envoie le texte de "
-                "votre CV et celui de l'offre à Anthropic (États-Unis)."
+                "Recherchez des offres correspondant à votre profil via **Adzuna** et "
+                "**France Travail**, scorées automatiquement par similarité sémantique : "
+                "la recherche leur envoie l'intitulé de poste et votre localisation. "
+                "**Jooble** (siège en Ukraine) est désactivée par défaut : cochez-la dans "
+                "« Sources actives » pour l'interroger aussi. Demandez ensuite un "
+                "**feedback Claude personnalisé** pour une offre : chaque clic sur "
+                "« Analyser cette offre » envoie le texte de votre CV et celui de l'offre "
+                "à Anthropic (États-Unis)."
             )
             sources_html = gr.HTML()
             active_providers_checkbox = gr.CheckboxGroup(

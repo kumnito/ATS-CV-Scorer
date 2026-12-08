@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     adzuna_country: str = "fr"
 
     jooble_api_key: str = ""
+    # Jooble (head office in Ukraine) is opt-in: unchecked in "Sources actives"
+    # and left out of the API search unless this is set. The privacy notice
+    # (src/ui/privacy_notice.py) states it is disabled by default.
+    jooble_enabled_by_default: bool = False
 
     france_travail_client_id: str = ""
     france_travail_client_secret: str = ""

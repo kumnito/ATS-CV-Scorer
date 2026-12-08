@@ -5,7 +5,7 @@ from typing import Optional
 import httpx
 
 from src.core.schemas import JobListing
-from src.services.job_providers.base import JobProvider
+from src.services.job_providers.base import JobProvider, describe_http_error
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,9 @@ class JoobleProvider(JobProvider):
             response = self._client.post(url, json=payload)
             response.raise_for_status()
         except httpx.HTTPError as exc:
-            logger.warning("Jooble search failed for query=%r: %s", query, exc)
+            logger.warning(
+                "Jooble search failed (query of %d chars): %s", len(query), describe_http_error(exc)
+            )
             return []
 
         jobs = response.json().get("jobs", [])

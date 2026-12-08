@@ -5,6 +5,8 @@ from typing import Optional
 
 import httpx
 
+from src.services.job_providers.base import describe_http_error
+
 logger = logging.getLogger(__name__)
 
 # Refresh the token slightly before it actually expires to avoid using a
@@ -58,7 +60,7 @@ class OAuth2TokenManager:
             )
             response.raise_for_status()
         except httpx.HTTPError as exc:
-            logger.warning("OAuth2 token refresh failed: %s", exc)
+            logger.warning("OAuth2 token refresh failed: %s", describe_http_error(exc))
             self._token = None
             self._expires_at = 0.0
             return None

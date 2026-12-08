@@ -2,7 +2,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 
 from src.core.schemas import JobListing
-from src.services.job_providers.base import JobProvider
+from src.services.job_providers.base import JobProvider, describe_http_error
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +27,9 @@ class JobSearchOrchestrator:
                 try:
                     results[provider.name] = future.result()
                 except Exception as exc:  # noqa: BLE001 — provider failures must not crash the check
-                    logger.warning("Availability check failed for %s: %s", provider.name, exc)
+                    logger.warning(
+                        "Availability check failed for %s: %s", provider.name, describe_http_error(exc)
+                    )
                     results[provider.name] = (False, 0.0)
         return results
 
@@ -53,7 +55,9 @@ class JobSearchOrchestrator:
                     query=query, location=location, max_results=max_results, distance=distance
                 )
             except Exception as exc:  # noqa: BLE001 — one provider's failure must not break the rest
-                logger.warning("Provider %s search failed: %s", provider.name, exc)
+                logger.warning(
+                    "Provider %s search failed: %s", provider.name, describe_http_error(exc)
+                )
                 continue
 
             for listing in listings:

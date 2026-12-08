@@ -445,3 +445,68 @@ def test_orchestrator_search_defaults_to_all_providers_when_active_providers_not
 
     urls = {r.url for r in results}
     assert urls == {"https://example.com/job/1", "https://example.com/job/2"}
+
+
+# ---------------------------------------------------------------------------
+# Logs : ni requête, ni localisation, ni clé API (audit RGPD 2026-12-08)
+# ---------------------------------------------------------------------------
+
+_SECRET_QUERY = "Alex Martin devops engineer 06 00"
+_SECRET_LOCATION = "59170 Croix"
+
+
+def _logged(caplog) -> str:
+    return "\n".join(record.getMessage() for record in caplog.records)
+
+
+def test_describe_http_error_keeps_status_code_only():
+    from src.services.job_providers.base import describe_http_error
+
+    request = httpx.Request("GET", "https://api.example/search?what=Alex+Martin&app_key=SECRETKEY")
+    exc = httpx.HTTPStatusError(
+        "boom", request=request, response=httpx.Response(503, request=request)
+    )
+
+    assert describe_http_error(exc) == "HTTP 503"
+    assert describe_http_error(httpx.ConnectTimeout("t", request=request)) == "ConnectTimeout"
+
+
+def test_adzuna_errors_never_log_query_location_or_key(caplog):
+    provider = AdzunaProvider(
+        app_id="id", app_key="SECRETKEY", client=_client_with_payload({}, status_code=500)
+    )
+
+    with caplog.at_level("WARNING"):
+        assert provider.search(query=_SECRET_QUERY, location=_SECRET_LOCATION) == []
+        provider.check_availability()
+
+    logged = _logged(caplog)
+    assert "HTTP 500" in logged
+    for secret in ("SECRETKEY", "Alex", "Martin", "Croix", "59170"):
+        assert secret not in logged
+
+
+def test_jooble_errors_never_log_query_or_key(caplog):
+    provider = JoobleProvider(
+        api_key="SECRETKEY", client=_client_with_post_payload({}, status_code=500)
+    )
+
+    with caplog.at_level("WARNING"):
+        assert provider.search(query=_SECRET_QUERY, location=_SECRET_LOCATION) == []
+
+    logged = _logged(caplog)
+    assert "HTTP 500" in logged
+    for secret in ("SECRETKEY", "Alex", "Martin", "Croix"):
+        assert secret not in logged
+
+
+def test_france_travail_errors_never_log_query(caplog):
+    client, _ = _ft_client(search_status=429)
+    provider = FranceTravailProvider(client_id="id", client_secret="secret", client=client)
+
+    with caplog.at_level("WARNING"):
+        assert provider.search(query=_SECRET_QUERY, location=_SECRET_LOCATION) == []
+
+    logged = _logged(caplog)
+    assert "HTTP 429" in logged
+    assert "Alex" not in logged and "Martin" not in logged

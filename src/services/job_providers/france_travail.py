@@ -6,7 +6,7 @@ from typing import Optional
 import httpx
 
 from src.core.schemas import JobListing
-from src.services.job_providers.base import JobProvider
+from src.services.job_providers.base import JobProvider, describe_http_error
 from src.services.job_providers.oauth2_token_manager import OAuth2TokenManager
 
 logger = logging.getLogger(__name__)
@@ -91,12 +91,24 @@ class FranceTravailProvider(JobProvider):
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 429:
-                logger.warning("France Travail quota exceeded for query=%r: %s", query, exc)
+                logger.warning(
+                    "France Travail quota exceeded (query of %d chars): %s",
+                    len(query),
+                    describe_http_error(exc),
+                )
             else:
-                logger.warning("France Travail search failed for query=%r: %s", query, exc)
+                logger.warning(
+                    "France Travail search failed (query of %d chars): %s",
+                    len(query),
+                    describe_http_error(exc),
+                )
             return []
         except httpx.HTTPError as exc:
-            logger.warning("France Travail search failed for query=%r: %s", query, exc)
+            logger.warning(
+                "France Travail search failed (query of %d chars): %s",
+                len(query),
+                describe_http_error(exc),
+            )
             return []
 
         results = response.json().get("resultats", [])

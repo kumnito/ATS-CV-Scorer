@@ -132,7 +132,11 @@ def _date_span(start: str | None, end: str | None) -> str:
 _MIN_STEM_LEN = 6
 _FR_STEMMER = snowballstemmer.stemmer("french")
 _EN_STEMMER = snowballstemmer.stemmer("english")
-_STOP_WORDS = frozenset(fold(w) for w in FR_STOP_WORDS | EN_STOP_WORDS)
+# French elisions: WORD_RE splits "qu'il" into "qu" + "il", and spaCy lists
+# "qu'" but not "qu" (nor "lorsqu", "puisqu"). Counted as words, they made
+# "lorsqu'il" a NEW_TERM (recette 4c).
+_ELISIONS = frozenset({"qu", "jusqu", "lorsqu", "puisqu"})
+_STOP_WORDS = frozenset(fold(w) for w in FR_STOP_WORDS | EN_STOP_WORDS) | _ELISIONS
 # Bilingual spellings of the same term.
 _EQUIVALENTS = {"ia": "ai", "ai": "ai", "tal": "nlp", "nlp": "nlp"}
 # Numbers outside words: "396", "1,5", "2024", "30" in "30 %" — not "3" in "bge-m3".

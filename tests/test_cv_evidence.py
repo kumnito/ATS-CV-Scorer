@@ -336,3 +336,24 @@ def test_multi_word_keyword_needs_all_words_on_one_line():
     status = {k.keyword: (k.status, k.line_ids) for k in keyword_evidence(["machine learning", "deep machine"], ev)}
     assert status["machine learning"] == ("practice", ["L01"])
     assert status["deep machine"] == ("absent", [])
+
+
+# ── Elisions (lot 4c recette) ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("word", ["qu", "jusqu", "lorsqu", "puisqu"])
+def test_french_elisions_are_stop_words(word):
+    from src.services.cv_evidence import terms
+
+    assert [t.surface for t in terms(f"{word}'il livre les commandes")] == ["livre", "commandes"]
+
+
+def test_rewrite_adding_an_elision_is_not_a_new_term():
+    from src.services.rewrite_verifier import Rewrite, verify_rewrite
+
+    ev = CVEvidence.from_lines([
+        CVLine(id="L01", text="Préparation des commandes et contrôle qualité", section="experience", entry=0),
+    ])
+    rw = Rewrite(("L01",), "Préparation des commandes et contrôle qualité",
+                 "Contrôle qualité des commandes jusqu'à la préparation, lorsqu'il y a préparation")
+    assert verify_rewrite(rw, ev, []) == []

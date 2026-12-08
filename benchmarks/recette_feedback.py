@@ -36,8 +36,9 @@ FIXTURES = ROOT / "tests" / "fixtures"
 CORPUS = FIXTURES / "sample_cvs"
 OUT = PRIVATE / "results" / "recette_4c"
 
-# claude-sonnet-4-6, $ per million tokens.
+# claude-sonnet-4-6, $ per million tokens. Cache: write 1.25 × input, read 0.1 × input.
 PRICE_IN, PRICE_OUT = 3.0, 15.0
+PRICE_CACHE_WRITE, PRICE_CACHE_READ = PRICE_IN * 1.25, PRICE_IN * 0.1
 
 
 def cases() -> list[tuple[str, Path, str, str]]:
@@ -110,14 +111,19 @@ def main() -> None:
             )
             wall = time.perf_counter() - start
             st = result.stats
-            cost = st.input_tokens / 1e6 * PRICE_IN + st.output_tokens / 1e6 * PRICE_OUT
+            cost = (
+                st.input_tokens * PRICE_IN + st.output_tokens * PRICE_OUT
+                + st.cache_write_tokens * PRICE_CACHE_WRITE + st.cache_read_tokens * PRICE_CACHE_READ
+            ) / 1e6
             row = {
                 "case": tag, "calls": st.calls, "regenerated": st.regenerated, "invalid_json": st.invalid_json,
                 "first_flagged": st.first_flagged, "final_flagged": st.final_flagged, "removed": st.removed,
+                "strengths_removed": st.strengths_removed,
                 "trimmed": st.trimmed, "rewrites_final": st.rewrites_final,
                 "rewrites_verified": st.rewrites_verified, "rewrites_removed": st.rewrites_removed, "self_cert": st.self_certifications,
                 "first_codes": dict(st.first_codes), "final_codes": dict(st.codes),
-                "tokens_in": st.input_tokens, "tokens_out": st.output_tokens, "cost_usd": round(cost, 4),
+                "tokens_in": st.input_tokens, "tokens_out": st.output_tokens,
+                "cache_write": st.cache_write_tokens, "cache_read": st.cache_read_tokens, "cost_usd": round(cost, 4),
                 "api_latency_s": round(st.latency_s, 1), "wall_s": round(wall, 1), "request_ids": st.request_ids,
                 "sector": sector.profile_id, "score": scoring.overall_score,
             }
@@ -134,6 +140,7 @@ def main() -> None:
             )
             print(f"{tag:40s} calls={st.calls} regen={st.regenerated!s:5s} first={st.first_flagged} "
                   f"removed={st.removed} rewrites={st.rewrites_verified}/{st.rewrites_final} "
+                  f"cache_w={st.cache_write_tokens} cache_r={st.cache_read_tokens} "
                   f"cost=${cost:.4f} wall={wall:.1f}s", flush=True)
 
     if args.dry_run or not rows:
@@ -149,6 +156,13 @@ def main() -> None:
         "rewrites_removed_share": round(removed_rw / rewrites, 3) if rewrites else None,
         "elements_removed": sum(r["removed"] for r in rows),
         "feedbacks_with_verified_rewrite": round(sum(r["rewrites_verified"] >= 1 for r in rows) / n, 3),
+        "strengths_removed": sum(r["strengths_removed"] for r in rows),
+        "trimmed": sum(r["trimmed"] for r in rows),
+        # Every regeneration must read the cached first message.
+        "regenerations_without_cache_read": [
+            r["case"] for r in rows if r["calls"] > 1 and r["cache_read"] == 0
+        ],
+        "first_calls_without_cache_write": [r["case"] for r in rows if r["cache_write"] == 0],
         "mean_cost_usd": round(sum(r["cost_usd"] for r in rows) / n, 4),
         "total_cost_usd": round(sum(r["cost_usd"] for r in rows), 4),
         "mean_wall_s": round(sum(r["wall_s"] for r in rows) / n, 1),

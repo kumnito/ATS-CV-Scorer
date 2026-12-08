@@ -115,11 +115,14 @@ def _report(
     )
 
 
-def _response(report: FeedbackReport, stop_reason: str = "end_turn") -> SimpleNamespace:
+def _response(report: FeedbackReport, stop_reason: str = "end_turn", cache_write: int = 0, cache_read: int = 0) -> SimpleNamespace:
     return SimpleNamespace(
         parsed_output=report,
         stop_reason=stop_reason,
-        usage=SimpleNamespace(input_tokens=3000, output_tokens=800),
+        usage=SimpleNamespace(
+            input_tokens=3000, output_tokens=800,
+            cache_creation_input_tokens=cache_write, cache_read_input_tokens=cache_read,
+        ),
         _request_id="req_test",
     )
 
@@ -177,7 +180,8 @@ def _run(side_effect, sector=True, cv=None, method="generate_result", **kwargs):
 
 
 def _user_msg(client, call: int = 0) -> str:
-    return client.messages.parse.call_args_list[call].kwargs["messages"][0]["content"]
+    content = client.messages.parse.call_args_list[call].kwargs["messages"][0]["content"]
+    return content if isinstance(content, str) else content[0]["text"]
 
 
 # ── The 6 scenarios of the plan ──────────────────────────────────────────────
@@ -220,6 +224,28 @@ class TestFlow:
         assert result.markdown.rstrip().endswith(
             "_1 suggestion retirée : elle attribuait au CV des éléments qu'il ne contient pas._"
         )
+
+    def test_strength_violation_removes_the_strength_without_regeneration(self, _isolated_budget_guard):
+        strengths = [
+            StrengthItem(texte="Projet de scoring sémantique avec MiniLM et API FastAPI", lignes=["L05", "L06"]),
+            # Docker is in the CV, but not on the cited line: STRENGTH_UNSUPPORTED.
+            StrengthItem(texte="Tests automatisés et conteneurs Docker", lignes=["L06"]),
+        ]
+        result, client = _run([_response(_report(strengths=strengths))])
+        assert client.messages.parse.call_count == 1
+        assert _isolated_budget_guard.get_remaining() == 299
+        assert result.report.regeneration is False
+        assert [s.texte for s in result.report.points_forts] == [strengths[0].texte]
+        assert result.stats.strengths_removed == 1
+        # A strength is not a suggestion: no footer.
+        assert result.report.suggestions_retirees == 0
+        assert "retirée" not in result.markdown
+
+    def test_strength_violation_sent_when_a_suggestion_forces_the_regeneration(self):
+        strengths = [StrengthItem(texte="Tests automatisés et conteneurs Docker", lignes=["L06"])]
+        _, client = _run([_response(_report(rewrite=BAD_RW, strengths=strengths)), _response(_report())])
+        request = client.messages.parse.call_args_list[1].kwargs["messages"][2]["content"]
+        assert "points_forts[0]" in request and "STRENGTH_UNSUPPORTED" in request
 
     def test_quota_exhausted_before_regeneration(self, _isolated_budget_guard):
         for _ in range(_isolated_budget_guard.limit - 1):
@@ -354,6 +380,32 @@ class TestRendering:
         result, _ = _run([_response(_report(rewrite=BAD_RW))] * 2)
         assert result.markdown.count("✓ _Vérifié automatiquement") == 1
 
+    def test_avant_text_is_not_counted(self):
+        long_line = " ".join(["Gestion des commandes et des stocks"] * 30)
+        cv = _make_parsed_cv()
+        cv.section_lines[5] = cv.section_lines[5].model_copy(update={"text": long_line})
+        rw = RewriteItem(lignes=["L06"], avant=long_line, apres="Gestion des stocks et des commandes")
+        result, _ = _run([_response(_report(rewrite=rw))], cv=cv)
+        assert result.report.suggestions_retirees == 0
+        assert result.stats.trimmed == 0
+        assert claude_feedback._display_words(result.report) < 100
+
+    def test_structure_and_off_cv_items_are_cut_before_verified_rewrites(self):
+        long = "Place les projets avant la formation et détaille chaque projet " * 12
+        report = _report()
+        report.points_a_ameliorer = [
+            ImprovementItem(type="reformulation", constat="Ordonne la ligne de tests.", reformulation=GOOD_RW),
+            ImprovementItem(type="structure", constat=long),
+            ImprovementItem(type="hors_cv", constat=long, action="Réaliser un projet RAG."),
+            ImprovementItem(type="structure", constat=long),
+        ]
+        result, _ = _run([_response(report)])
+        kinds = [it.type for it in result.report.points_a_ameliorer]
+        # Both structure items go first; then the text fits.
+        assert kinds == ["reformulation", "hors_cv"]
+        assert result.stats.trimmed == 2
+        assert result.stats.rewrites_verified == 2
+
     def test_displayed_text_is_at_most_250_words(self):
         long = "Ordonne la ligne de tests autour de l'API " * 12
         report = _report()
@@ -428,11 +480,42 @@ class TestPrompt:
         assert "action hors CV (formation, projet à réaliser)" in rule
         assert "ne présente jamais le second comme une pratique" in rule
 
-    def test_system_prompt_forbids_self_qualification_and_has_no_cache(self):
+    def test_system_prompt_forbids_self_qualification(self):
         _, client = _run([_response(_report())])
         system = client.messages.parse.call_args.kwargs["system"]
         assert "ne qualifie jamais toi-même tes suggestions" in system[0]["text"]
-        assert "cache_control" not in system[0]
+
+    def test_first_message_is_cached_and_reused_by_the_regeneration(self):
+        result, client = _run([
+            _response(_report(rewrite=BAD_RW), cache_write=4800),
+            _response(_report(), cache_read=4800),
+        ])
+        first, second = (c.kwargs["messages"] for c in client.messages.parse.call_args_list)
+        block = first[0]["content"][0]
+        assert block["cache_control"] == {"type": "ephemeral"}
+        assert "## CV (lignes numérotées)" in block["text"]
+        # Same prefix, byte for byte: the regeneration reads it from the cache.
+        assert second[0] == first[0]
+        assert "cache_control" not in str(second[1:])
+        assert result.stats.cache_write_tokens == 4800
+        assert result.stats.cache_read_tokens == 4800
+        assert result.stats.input_tokens == 6000
+
+    def test_rewrites_stay_in_the_cv_language(self):
+        system = claude_feedback._SYSTEM_PROMPT
+        assert "« avant » et « apres » : ils sont dans la langue du CV" in system
+        assert "ne le traduit jamais" in system
+
+    def test_rewrite_style_with_accepted_and_refused_example(self):
+        msg = self._msg()
+        assert "Style attendu d'une reformulation : réordonner les mots, condenser" in msg
+        assert "accepté : « Inventaire mensuel, suivi des stocks et gestion des commandes fournisseurs »" in msg
+        assert "refusé : « Pilotage rigoureux de la chaîne d'approvisionnement »" in msg
+
+    def test_whole_sentence_lines_are_cited(self):
+        msg = self._msg()
+        assert "cite toutes les lignes de la phrase" in msg
+        assert "jamais un fragment" in msg
 
     def test_instructions_forbid_self_qualification_and_planned_as_done(self):
         msg = self._msg()
@@ -570,4 +653,7 @@ def test_live_feedback_defects_are_all_treated(fixture_cv):
     assert "inventer" not in md
     assert "SELF_CERTIFICATION" not in request
     assert "Projet Assistant documentaire" in md
-    assert result.report.suggestions_retirees == 2
+    # The advice is a removed suggestion; the strength is removed but not
+    # announced as a suggestion.
+    assert result.report.suggestions_retirees == 1
+    assert result.stats.strengths_removed == 1

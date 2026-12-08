@@ -92,6 +92,21 @@ def test_extract_jd_keywords_drops_french_stop_words_and_boilerplate():
     assert not {"poste", "cdi", "temps", "plein", "expérience"} & set(keywords)
 
 
+def test_extract_jd_keywords_drops_generic_job_ad_words():
+    """Lot 4c: words of any offer, a source of false violations in the AI feedback."""
+    offer = (
+        "Vos compétences : maîtrise des outils de suivi, mise à jour quotidienne des plannings, "
+        "capacité à travailler sur plusieurs projets. Compétences en comptabilité fournisseurs, "
+        "outils comptables, projets de clôture, rapprochements bancaires quotidiens."
+    )
+    keywords = set(_extract_jd_keywords(offer))
+    assert {"comptabilité", "fournisseurs", "plannings", "rapprochements"} <= keywords
+    generic = {"compétences", "outils", "jour", "quotidienne", "quotidiens", "capacité", "travailler", "projets"}
+    assert not generic & keywords
+    # Names part of the job in some offers ("environnement technique"): kept.
+    assert "environnement" in _extract_jd_keywords("Environnement technique : Linux. Environnement cloud.")
+
+
 def test_extract_jd_keywords_keeps_accents_and_merges_spellings():
     keywords = _extract_jd_keywords("Développeur Python. Développeur web. Developpeur junior.")
     assert keywords[0] == "développeur"

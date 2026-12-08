@@ -207,8 +207,11 @@ class StrengthItem(BaseModel):
 
 class RewriteItem(BaseModel):
     lignes: list[str] = Field(description="Identifiants des lignes du CV réécrites (L..).")
-    avant: str = Field(description="Texte exact de ces lignes.")
-    apres: str = Field(description="Nouvelle version, avec les seuls mots de ces lignes, du même poste ou projet, et des mots de liaison.")
+    avant: str = Field(description="Texte exact et complet de ces lignes.")
+    apres: str = Field(
+        description="Nouvelle version, dans la langue du CV (jamais traduite), avec les seuls mots de ces "
+        "lignes, du même poste ou projet, et des mots de liaison."
+    )
 
 
 class ImprovementItem(BaseModel):

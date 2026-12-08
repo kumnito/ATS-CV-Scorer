@@ -27,6 +27,17 @@ _JOB_AD_STOP_WORDS = {
     "souhaite", "exigee", "exige", "debutant", "accepte", "acceptee", "avantages", "prime",
     "primes", "mutuelle", "sein", "agence", "groupe", "job", "role", "position", "company",
     "team", "salary", "benefits", "years",
+    # Lot 4c: generic words of offers ("vos compétences", "nos projets", "outils
+    # de suivi", "mise à jour", "capacité à travailler en équipe"). The AI
+    # feedback checks its text against these keywords: in the recette they
+    # caused most JD_KEYWORD_ABSENT / STRENGTH_UNSUPPORTED and regenerations.
+    # Overall-score AUC (calibration / out-of-sample pool): 0.956 / 0.916 →
+    # 0.961 / 0.920. "environnement" is left out: it names part of the job in
+    # some offers ("environnement technique", "hygiène et environnement"), and
+    # adding it lowered the calibration AUC to 0.948.
+    "competence", "competences", "projet", "projets", "outil", "outils", "jour", "jours",
+    "travailler", "capacite", "capacites", "quotidien", "quotidienne", "quotidiens",
+    "quotidiennes",
 }  # fmt: skip
 
 # Chunked encoding (lot 3, H1). MiniLM reads at most max_seq_length (256)

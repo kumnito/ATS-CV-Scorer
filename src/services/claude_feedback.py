@@ -9,8 +9,10 @@ against the CV. Flow:
      status in the CV, the skills tagged by origin;
   2. verification of every element;
   3. one regeneration at most, as a second conversation turn (previous JSON
-     + violations), when a violation other than self-certification remains
-     and `budget_guard` allows it;
+     + violations), when a suggestion has a violation other than
+     self-certification and `budget_guard` allows it (a failing strength is
+     removed, never regenerated); the first message is cached, so the
+     regeneration reads it at 0.1 × the input price;
   4. second verification: what still fails is removed, self-certification
      is stripped, the report is rendered to markdown.
 
@@ -88,9 +90,12 @@ _MAX_DISPLAY_WORDS = 250
 
 _SYSTEM_PROMPT = f"""Tu es un expert en recrutement et optimisation de CV pour le marché français.
 Tu fournis des conseils précis, actionnables et bienveillants.
-Réponds toujours en français, quelle que soit la langue du CV ou de l'offre.
+Réponds toujours en français, quelle que soit la langue du CV ou de l'offre, sauf \
+« avant » et « apres » : ils sont dans la langue du CV. « avant » est le texte exact des \
+lignes citées, et « apres » ne le traduit jamais (un CV en anglais garde une \
+reformulation en anglais).
 Sois direct et spécifique. Ta réponse est un objet JSON conforme au schéma imposé ; \
-le texte de chaque champ est en français, sans markdown.
+le texte des autres champs est en français, sans markdown.
 
 RÈGLE ABSOLUE : {_NO_FABRICATION_RULE}
 
@@ -300,7 +305,10 @@ satisfaits, précis et actionnables. Pour chacun, « type » vaut :
   - "reformulation" : réécriture de lignes existantes du CV. « lignes » = identifiants \
 des lignes réécrites, « avant » = leur texte exact, « apres » = la nouvelle version, \
 avec les seuls mots de ces lignes, du même poste ou projet, et des mots de liaison ; \
-aucun mot, chiffre, outil ou date qui n'y figure pas ;
+aucun mot, chiffre, outil ou date qui n'y figure pas. Une phrase du CV peut couvrir \
+plusieurs lignes numérotées (une ligne qui s'arrête sur « de », « et », « une »…, la \
+suivante qui commence en minuscule) : cite toutes les lignes de la phrase et reprends \
+leur texte complet dans « avant », jamais un fragment ;
   - "hors_cv" : un mot-clé ou une capacité attendue par l'offre que le CV ne démontre \
 pas (ABSENT, formation seulement, liste seulement, profil seulement ou prévu). \
 « action » = ce que le candidat doit acquérir ou réaliser (formation, projet), jamais \
@@ -308,6 +316,16 @@ une phrase à copier dans le CV ;
   - "structure" : organisation ou présentation du CV, « constat » seul.
 - conseil_prioritaire : l'action la plus utile MAINTENANT pour ce poste, sous forme \
 d'une reformulation de lignes existantes (mêmes règles).
+
+Style attendu d'une reformulation : réordonner les mots, condenser, regrouper des \
+lignes d'un même poste ou projet, placer en tête les mots-clés de l'offre déjà présents \
+dans ces lignes. Aucun mot nouveau : ni nom, ni adjectif, ni verbe absent des lignes \
+citées et de leur poste ou projet, même s'il paraît évident (un synonyme ou un verbe \
+conjugué autrement est refusé). Exemple (fictif) :
+  avant : « Gestion des commandes fournisseurs et suivi des stocks, inventaire mensuel »
+  accepté : « Inventaire mensuel, suivi des stocks et gestion des commandes fournisseurs »
+  refusé : « Pilotage rigoureux de la chaîne d'approvisionnement » (pilotage, rigoureux, \
+chaîne et approvisionnement ne figurent pas dans ces lignes)
 
 Règles :
 - Un mot ABSENT du CV, ou vu seulement en formation, en liste, en profil ou dans une \
@@ -317,7 +335,8 @@ de projet, sauf s'il figure déjà dans ce poste ou projet.
 jamais comme réalisée.
 - Dans « constat » et « action », ne mets pas entre guillemets un texte à ajouter au CV.
 - Ne qualifie jamais tes suggestions (fidèle, vérifiée, exacte, sans invention…).
-- Ton professionnel, bienveillant, direct. 200 mots maximum au total. En français."""
+- Ton professionnel, bienveillant, direct. 200 mots maximum au total, sans compter \
+« avant ». En français, sauf « avant » et « apres » (langue du CV)."""
 
 
 def _build_user_content(
@@ -385,6 +404,21 @@ class ItemCheck:
         # Self-certification is stripped, never a reason to remove or regenerate.
         return [v for v in self.violations if v.code != ViolationCode.SELF_CERTIFICATION]
 
+    @property
+    def is_strength(self) -> bool:
+        return self.path.startswith("points_forts")
+
+
+def _needs_regeneration(checks: list[ItemCheck]) -> bool:
+    """A blocking violation on a suggestion (improvement, priority advice).
+
+    A strength is not a suggestion: when it fails, it is removed, without a
+    regeneration (recette 4c: 3 regenerations out of 14 were for strengths
+    only). If a regeneration happens for another reason, the strength
+    violations are still sent, so that Claude can fix them at no extra cost.
+    """
+    return any(c.blocking and not c.is_strength for c in checks)
+
 
 def _check_report(report: FeedbackReport, evidence: CVEvidence, jd_keywords: list[str]) -> list[ItemCheck]:
     checks: list[ItemCheck] = []
@@ -431,12 +465,11 @@ def _strip_rewrite(rw: RewriteItem) -> RewriteItem:
 def _clean_report(report: FeedbackReport, checks: list[ItemCheck], regenerated: bool) -> VerifiedFeedbackReport:
     """Remove what still fails, strip self-certification, enforce item counts."""
     by_path = {c.path: c for c in checks}
-    removed = 0
+    removed = 0  # suggestions only: a removed strength is not announced in the footer
 
     strengths = []
     for i, s in enumerate(report.points_forts):
         if by_path[f"points_forts[{i}]"].blocking:
-            removed += 1
             continue
         strengths.append(StrengthItem(texte=strip_self_certification(s.texte), lignes=list(_norm_ids(s.lignes))))
 
@@ -466,13 +499,30 @@ def _clean_report(report: FeedbackReport, checks: list[ItemCheck], regenerated: 
         c = report.conseil_prioritaire
         advice = PriorityAdvice(constat=strip_self_certification(c.constat), reformulation=_strip_rewrite(c.reformulation))
 
+    while len(improvements) > _MAX_IMPROVEMENTS:
+        improvements.pop(_drop_index(improvements))
+
     return VerifiedFeedbackReport(
         points_forts=strengths[:_MAX_STRENGTHS],
-        points_a_ameliorer=improvements[:_MAX_IMPROVEMENTS],
+        points_a_ameliorer=improvements,
         conseil_prioritaire=advice,
         suggestions_retirees=removed,
         regeneration=regenerated,
     )
+
+
+# Dropped first when the report is too long: a verified rewrite is the most
+# useful element, and it is never cut before a structure or off-CV item.
+_DROP_ORDER = ("structure", "hors_cv", "reformulation")
+
+
+def _drop_index(improvements: list[ImprovementItem]) -> int:
+    """Index of the improvement to drop first: the last one of the first type in _DROP_ORDER."""
+    for kind in _DROP_ORDER:
+        idx = [i for i, it in enumerate(improvements) if it.type == kind]
+        if idx:
+            return idx[-1]
+    return len(improvements) - 1
 
 
 def _count_rewrites(report: FeedbackReport) -> int:
@@ -514,23 +564,32 @@ def _rewrite_md(rw: RewriteItem, indent: str) -> list[str]:
 
 
 def _display_words(report: VerifiedFeedbackReport) -> int:
+    """Words written by Claude. The "Avant" text is quoted from the CV and not
+    counted: with it, 12 verified elements were cut in the recette 4c."""
     texts = [s.texte for s in report.points_forts]
     for it in report.points_a_ameliorer:
         texts += [it.constat, it.action or ""]
         if it.reformulation:
-            texts += [it.reformulation.avant, it.reformulation.apres]
+            texts.append(it.reformulation.apres)
     if report.conseil_prioritaire:
         c = report.conseil_prioritaire
-        texts += [c.constat, c.reformulation.avant, c.reformulation.apres]
+        texts += [c.constat, c.reformulation.apres]
     return sum(len(WORD_RE.findall(t)) for t in texts)
 
 
 def _trim_to_word_limit(report: VerifiedFeedbackReport) -> tuple[VerifiedFeedbackReport, int]:
-    """Drop the last improvements, then the last strength, until ≤ 250 words."""
+    """Until ≤ 250 words: drop structure items, then off-CV items, then rewrites
+    (one verified rewrite always stays), then strengths beyond two."""
     trimmed = 0
     while _display_words(report) > _MAX_DISPLAY_WORDS:
-        if len(report.points_a_ameliorer) > 1:
-            report = report.model_copy(update={"points_a_ameliorer": report.points_a_ameliorer[:-1]})
+        items = report.points_a_ameliorer
+        drop = _drop_index(items) if items else None
+        # The last verified rewrite is kept: it is what the feedback is for.
+        keeps_a_rewrite = drop is not None and (
+            items[drop].type != "reformulation" or _verified_rewrites(report) > 1
+        )
+        if keeps_a_rewrite:
+            report = report.model_copy(update={"points_a_ameliorer": items[:drop] + items[drop + 1:]})
         elif len(report.points_forts) > 2:
             report = report.model_copy(update={"points_forts": report.points_forts[:-1]})
         else:
@@ -609,7 +668,8 @@ class FeedbackStats:
     invalid_json: int = 0
     first_flagged: int = 0          # elements with a blocking violation, first report
     final_flagged: int = 0          # same, report finally used
-    removed: int = 0
+    removed: int = 0                # suggestions removed by the verifier
+    strengths_removed: int = 0      # strengths removed by the verifier (no regeneration)
     trimmed: int = 0                # dropped to fit the 250-word limit
     rewrites_final: int = 0         # rewrites in the report finally used
     rewrites_verified: int = 0      # rewrites displayed
@@ -617,8 +677,10 @@ class FeedbackStats:
     self_certifications: int = 0
     first_codes: Counter = field(default_factory=Counter)
     codes: Counter = field(default_factory=Counter)
-    input_tokens: int = 0
+    input_tokens: int = 0           # uncached input (usage.input_tokens)
     output_tokens: int = 0
+    cache_write_tokens: int = 0     # usage.cache_creation_input_tokens (1.25 × input price)
+    cache_read_tokens: int = 0      # usage.cache_read_input_tokens (0.1 × input price)
     latency_s: float = 0.0
     request_ids: list[str] = field(default_factory=list)
 
@@ -693,6 +755,8 @@ class ClaudeFeedback:
         usage = getattr(response, "usage", None)
         stats.input_tokens += int(getattr(usage, "input_tokens", 0) or 0)
         stats.output_tokens += int(getattr(usage, "output_tokens", 0) or 0)
+        stats.cache_write_tokens += int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+        stats.cache_read_tokens += int(getattr(usage, "cache_read_input_tokens", 0) or 0)
         request_id = getattr(response, "_request_id", None)
         if isinstance(request_id, str):
             stats.request_ids.append(request_id)
@@ -731,7 +795,13 @@ class ClaudeFeedback:
         user_content = _build_user_content(
             parsed_cv, job_description, scoring_result, lines, kw_ev, evidence, sector_result, criteria_results
         )
-        messages: list[dict] = [{"role": "user", "content": user_content}]
+        # Cache breakpoint on the first user message: system prompt + CV +
+        # offer + keywords (~5 000 tokens, above the 1 024-token minimum of
+        # Sonnet 4.6). The regeneration resends this exact prefix and reads it
+        # at 0.1 × the input price; the write costs 1.25 × on the first call.
+        messages: list[dict] = [
+            {"role": "user", "content": [{"type": "text", "text": user_content, "cache_control": {"type": "ephemeral"}}]}
+        ]
         stats = FeedbackStats()
 
         first = self._call(messages, stats)
@@ -741,7 +811,7 @@ class ClaudeFeedback:
         stats.first_codes = Counter(v.code.value for c in first_checks for v in c.violations)
 
         report, checks, second = first, first_checks, None
-        if first is None or stats.first_flagged:
+        if first is None or _needs_regeneration(first_checks):
             if budget_guard.check_and_increment():
                 stats.regenerated = True
                 yield FeedbackProgress("regenerating")
@@ -785,6 +855,7 @@ class ClaudeFeedback:
         verified = _clean_report(report, checks, stats.regenerated and not stats.regen_failed)
         verified, stats.trimmed = _trim_to_word_limit(verified)
         stats.removed = verified.suggestions_retirees
+        stats.strengths_removed = sum(1 for c in checks if c.is_strength and c.blocking)
         stats.rewrites_verified = _verified_rewrites(verified)
         self._log(stats)
         yield FeedbackProgress(
@@ -802,7 +873,8 @@ class ClaudeFeedback:
     def _log(stats: FeedbackStats) -> None:
         logger.info(
             "claude_feedback | verify first=%d final=%d dropped=%d regen=%s invalid_json=%d "
-            "rewrites=%d/%d first_codes=%s codes=%s tokens_in=%d tokens_out=%d latency=%.1fs",
+            "rewrites=%d/%d strengths_dropped=%d first_codes=%s codes=%s tokens_in=%d tokens_out=%d "
+            "cache_write=%d cache_read=%d latency=%.1fs",
             stats.first_flagged,
             stats.final_flagged,
             stats.removed,
@@ -810,10 +882,13 @@ class ClaudeFeedback:
             stats.invalid_json,
             stats.rewrites_verified,
             stats.rewrites_final,
+            stats.strengths_removed,
             _fmt_codes(stats.first_codes),
             _fmt_codes(stats.codes),
             stats.input_tokens,
             stats.output_tokens,
+            stats.cache_write_tokens,
+            stats.cache_read_tokens,
             stats.latency_s,
         )
 

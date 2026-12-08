@@ -115,7 +115,7 @@ Un mot-clé de plusieurs mots (« machine learning », venant de `skills_flat`) 
 
 ## 3. Correspondance des mots
 
-- **Découpage** : `WORD_RE` (`src/core/text_norm.py`, partagé avec le scorer), comparaison sans accents ni majuscules (`fold`). Les mots vides FR et EN de spaCy et les lettres isolées sont ignorés.
+- **Découpage** : `WORD_RE` (`src/core/text_norm.py`, partagé avec le scorer), comparaison sans accents ni majuscules (`fold`). Les mots vides FR et EN de spaCy et les lettres isolées sont ignorés, ainsi que les élisions « qu », « jusqu », « lorsqu » et « puisqu » (`WORD_RE` coupe « qu'il » en « qu » + « il », et spaCy ne liste que « qu' ») : comptées comme des mots, elles donnaient des `NEW_TERM` (recette de 4c).
 - **Clés d'un mot** : la forme sans accents ; le pluriel simple (« s » ou « x » final, mot d'au moins 4 lettres) ; les racines Snowball FR et EN (`snowballstemmer==3.2.1`) **d'au moins 6 lettres** ; des équivalences bilingues (IA ↔ AI, TAL ↔ NLP). Deux mots correspondent s'ils ont une clé en commun.
 - **Pourquoi 6 lettres** : des racines plus courtes confondent data/date (« dat »), rag/ragas (« rag ») et, mesuré sur la fixture, générative/génération (« géner »). Avec cette dernière, « IA générative » passait pour pratiquée dans un projet dont la génération n'est pas codée. Contrepartie acceptée : évaluation et évaluer ne correspondent plus, ce qui donne un faux blocage, jamais un faux passage.
 - **Mots composés** : la ligne du CV indexe le mot entier et chacune de ses parties (« sentence-transformers » valide « transformers »).
@@ -132,7 +132,10 @@ Un mot-clé de plusieurs mots (« machine learning », venant de `skills_flat`) 
   - n'ancrer une reformulation que sur des identifiants de ligne existants ;
   - n'utiliser que les mots du CV et des mots de liaison ;
   - faire de tout mot-clé absent une action hors CV ;
-  - **ne jamais qualifier ses suggestions** (fidèle, vérifiée, sans invention) : c'est l'outil qui le fait.
+  - **ne jamais qualifier ses suggestions** (fidèle, vérifiée, sans invention) : c'est l'outil qui le fait ;
+  - (après la recette) écrire « avant » et « apres » dans la **langue du CV**, sans traduction ; le reste en français ;
+  - le **style attendu** d'une reformulation (réordonner, condenser, regrouper les lignes d'un même poste, mettre en tête les mots-clés déjà présents ; aucun nom, adjectif ou verbe nouveau), avec un exemple fictif accepté et un exemple refusé ;
+  - citer **toutes les lignes d'une phrase** qui en couvre plusieurs, jamais un fragment.
 
 ## 5. Schéma `FeedbackReport`
 
@@ -172,7 +175,7 @@ class FeedbackReport(BaseModel):
 - chaque point fort suivi de son origine, par exemple « _(projet)_ » ;
 - les reformulations en « Avant » / « Après » ;
 - les actions hors CV sous « 🎯 À acquérir (hors CV) » ;
-- maximum 250 mots affichés.
+- maximum 250 mots écrits par Claude (le texte « Avant », cité du CV, ne compte pas ; section 7).
 
 ## 6. Règles de vérification (`src/services/rewrite_verifier.py`, fonctions pures)
 
@@ -213,9 +216,9 @@ Si `S` = liste, formation ou autre, seules s'appliquent `JD_KEYWORD_ABSENT`, `NE
 
 1. **Premier appel** : `messages.parse(output_format=FeedbackReport)`. Un JSON invalide compte comme une violation.
 2. **Vérification** de chaque élément : points forts avec `verify_strength`, reformulations avec `verify_rewrite`, constats et actions avec `verify_free_text`.
-3. **Régénération unique**, s'il reste des violations autres que l'auto-certification et si `budget_guard.check_and_increment()` le permet. C'est un **second tour de conversation** : `[user (prompt), assistant (JSON du premier rapport), user (violations par élément)]`. Le message liste, pour chaque élément, `Violation.describe()` (code + mots en cause) et la consigne : corriger avec les mots du CV ou passer l'élément en `hors_cv`. On rappelle `messages.parse` avec le même schéma.
-4. **Seconde vérification.** Les éléments encore en violation sont **supprimés**. L'auto-certification est retirée par `strip_self_certification`, sans régénération. Si le JSON est encore invalide, on lève `ClaudeServiceError` ; on ne revient jamais à un texte libre, qui ne serait pas vérifié. Si le conseil prioritaire est supprimé, la première reformulation vérifiée prend sa place ; sinon, on affiche « aucun conseil vérifiable ».
-5. **Log**, une ligne par feedback : `claude_feedback | verify first=%d final=%d dropped=%d regen=%s codes=%s`. **Seulement des codes et des comptes, aucun mot du CV** : les logs du Space ne doivent pas contenir de données personnelles.
+3. **Régénération unique**, si une **suggestion** (point à améliorer, conseil prioritaire) a une violation autre que l'auto-certification et si `budget_guard.check_and_increment()` le permet. Un point fort en violation est retiré sans régénération (ce n'est pas une suggestion) ; si la régénération a lieu pour une autre raison, ses violations sont tout de même envoyées. C'est un **second tour de conversation** : `[user (prompt), assistant (JSON du premier rapport), user (violations par élément)]`. Le message liste, pour chaque élément, `Violation.describe()` (code + mots en cause) et la consigne : corriger avec les mots du CV ou passer l'élément en `hors_cv`. On rappelle `messages.parse` avec le même schéma.
+4. **Seconde vérification.** Les éléments encore en violation sont **supprimés**. L'auto-certification est retirée par `strip_self_certification`, sans régénération. Si le JSON est encore invalide, on lève `ClaudeServiceError` ; on ne revient jamais à un texte libre, qui ne serait pas vérifié. Si le conseil prioritaire est supprimé, la première reformulation vérifiée prend sa place ; sinon, on affiche « aucun conseil vérifiable ». Le pied de page ne compte que les suggestions retirées ; les points forts retirés sont comptés à part. **Limite de 250 mots** : seul le texte écrit par Claude compte (points forts, constats, actions, « après »), pas le texte « avant » cité du CV. Au-delà, on retire d'abord les éléments `structure`, puis `hors_cv`, puis les reformulations (une reformulation vérifiée reste toujours), puis les points forts au-delà de deux. Le même ordre ramène les points à améliorer à 4.
+5. **Log**, une ligne par feedback : `claude_feedback | verify first=%d final=%d dropped=%d regen=%s … strengths_dropped=%d … cache_write=%d cache_read=%d`. **Seulement des codes et des comptes, aucun mot du CV** : les logs du Space ne doivent pas contenir de données personnelles.
 
 En cas d'erreur API sur la régénération, `budget_guard.release()` est appelé comme pour le premier appel, et **le premier rapport est gardé** (vérifié, éléments fautifs retirés) : un feedback déjà payé n'est pas perdu. Si le premier JSON est invalide, la régénération renvoie la même requête (il n'y a pas de JSON à montrer). Un JSON invalide au second tour seulement : le premier rapport est utilisé.
 
@@ -233,7 +236,7 @@ Tarifs `claude-sonnet-4-6` : 3 $ par million de tokens en entrée, 15 $ en sorti
 
 - **Coût attendu** = 0,022 $ + r × 0,025 $, où r est le taux de régénération : environ **0,030 $ à r = 30 %** et 0,037 $ à r = 60 %. C'est sous le critère de 0,05 $, à confirmer avec `usage` en recette.
 - **`budget_guard`** : une régénération consomme un appel du quota global (300). Il donne donc environ 230 feedbacks à r = 30 %. `MAX_FEEDBACK_CALLS_PER_SESSION` compte toujours les clics de l'utilisateur.
-- **Cache** : mesuré, le prompt système actuel n'est jamais mis en cache (`cache_read_input_tokens = 0`, sous le seuil minimal). Option : poser `cache_control` sur le bloc CV + offre + mots-clés, pour que la régénération le relise à 0,1 fois le prix ; l'écriture en cache coûte 25 % de plus au premier appel. Rentable seulement si r dépasse environ 20 % : à mesurer avant de l'activer.
+- **Cache** (activé après la recette, ajustement 5) : `cache_control: {"type": "ephemeral"}` sur le premier message utilisateur, ce qui met en cache système + CV + offre + mots-clés (~5 000 tokens, au-dessus du minimum de 1 024 tokens de Sonnet 4.6). La régénération renvoie ce préfixe à l'identique et le relit à 0,1 fois le prix ; l'écriture coûte 1,25 fois au premier appel. Rentable si r dépasse environ 28 % (surcoût d'écriture 0,25 contre gain de lecture 0,9 : 0,25 / 0,9 ; l'estimation « 20 % » d'avant la recette était fausse). `FeedbackStats` relève `cache_creation_input_tokens` et `cache_read_input_tokens` ; la recette signale toute régénération sans lecture de cache.
 - **Latence** : un feedback prend environ 12 s aujourd'hui ; une régénération en ajoute autant. La première requête avec un nouveau schéma est plus lente, le temps de le compiler ; il reste ensuite en cache 24 h.
 
 ## 9. Fin de l'auto-certification
@@ -264,7 +267,7 @@ Validés ensuite :
 | 4a | `section_lines`, titres sans accents, colonnes, lignes Vision, `text_norm.fold` | `49bebf6` | livré, déployé |
 | 4b | `cv_evidence` (index, `KeywordEvidence`), `rewrite_verifier`, fixture synthétique, critères de recette dans CLAUDE.md | `a199e44` | livré, déployé |
 | SDK | `anthropic==2.17.0`, `httpx2==2.18.1`, `httpcore2==2.18.1`, `jiter==0.19.0` ; tests sur `httpx2` | `8cea6ce` | livré, déployé |
-| 4c | Sortie structurée, régénération, rendu, repère UI, logs, lignes « prévues » | commits locaux (non poussés) | **implémenté, recette KO (section 13), non déployé** |
+| 4c | Sortie structurée, régénération, rendu, repère UI, logs, lignes « prévues » ; ajustements 1 à 8 de la recette | commits locaux (non poussés) | **implémenté ; recette 1 KO, recette 2 OK sur les 4 critères (section 13) ; non déployé** |
 
 - **Déploiement** : Space `voroman/ats-cv-scorer` au commit `8866e8d`, procédure hf-deploy (contenu identique à `main` `8cea6ce`). Reconstruction complète de l'image (`requirements.txt` modifié), puis **RUNNING** sans erreur environ 5 min 40 après le push, et `GET /` → 200. Aucun changement visible.
 - **Tests** : 506 verts, `make lint` vert.
@@ -364,11 +367,13 @@ Risques :
 - recombinaisons dans un même bloc et négations non détectées ;
 - coût et latence plus élevés à cause de la régénération.
 
-## 13. Recette réelle de 4c (2026-12-07)
+## 13. Recette réelle de 4c
+
+### Recette 1 (2026-12-07), avant ajustements
 
 Script : `benchmarks/recette_feedback.py` (hors `make test`, sorties dans `benchmarks/private/results/recette_4c/`, jamais committées). Flux identique à l'UI : pdfplumber sans Vision, détection sectorielle, critères, score, puis `ClaudeFeedback.generate_result`. **14 feedbacks** : la fixture IA générative, les 12 CV du corpus qui ont une offre adaptée (offre France Travail de leur métier) et `cv_v6` + offre aiko. 27 appels, 0,745 $ au total.
 
-### Critères d'acceptation
+#### Critères d'acceptation
 
 | # | Critère | Mesuré | Statut |
 |---|---|---|---|
@@ -383,7 +388,7 @@ Script : `benchmarks/recette_feedback.py` (hors `make test`, sorties dans `bench
 
 Tokens par appel : 5 600 en entrée, 720 en sortie en moyenne (estimation de la section 8 : 2 800 / 900). Le prompt réel est deux fois plus long que prévu : lignes numérotées, tableau de 40 mots-clés, compétences par origine.
 
-### Ce qui déclenche les régénérations (35 éléments signalés au premier tour)
+#### Ce qui déclenche les régénérations (35 éléments signalés au premier tour)
 
 | Code | Nombre | Lecture |
 |---|---|---|
@@ -396,7 +401,7 @@ Les termes signalés `NEW_TERM` ont été recherchés dans `raw_text` : aucun n'
 
 **Limite de 250 mots** : 12 éléments vérifiés ont été coupés pour tenir la limite, parce que « Avant » (texte du CV, souvent plusieurs lignes) compte dans le total. C'est une part notable de l'échec du critère 3 (macon, cuisinier : une reformulation vérifiée coupée).
 
-### Ajustements proposés (à mesurer par une nouvelle recette avant déploiement)
+#### Ajustements proposés (à mesurer par une nouvelle recette avant déploiement)
 
 1. **Prompt** : « apres » dans la **langue du CV** (pas de traduction). Le reste du feedback reste en français.
 2. **`cv_evidence`** : élisions « qu », « jusqu », « lorsqu », « puisqu » en mots vides.
@@ -407,3 +412,72 @@ Les termes signalés `NEW_TERM` ont été recherchés dans `raw_text` : aucun n'
 7. **Lignes visuelles** : les lignes du CV sont des lignes de PDF, une phrase peut en couvrir plusieurs. Claude cite alors des fragments (« … complété par une »). Demander de citer toutes les lignes d'une phrase.
 
 Les ajustements 1, 3, 4 et 5 portent sur le déroulement et le prompt, pas sur les règles du vérificateur : ils ne changent pas le critère 1.
+8. (ajouté ensuite) **Mots génériques de l'offre** (compétences, projets, outils, jour…) dans les mots génériques d'annonce de `semantic_scorer`, principale cause des `JD_KEYWORD_ABSENT`, des `STRENGTH_UNSUPPORTED` et des régénérations. Contrainte : l'AUC du score ne doit pas baisser.
+
+### Recette 2 (2026-12-08), après les ajustements 1 à 8
+
+Même script, même jeu (14 feedbacks), mêmes critères. Les résultats de la recette 1 sont gardés dans `benchmarks/private/results/recette_4c_run1/`. 18 appels, 0,530 $ au total.
+
+#### Ce qui a été appliqué
+
+| # | Ajustement | Où |
+|---|---|---|
+| 1 | « avant » et « apres » dans la langue du CV, jamais traduits ; le reste en français | `_SYSTEM_PROMPT`, description de `RewriteItem.apres` |
+| 2 | « qu », « jusqu », « lorsqu », « puisqu » en mots vides | `cv_evidence._ELISIONS` |
+| 3 | Un point fort en violation est retiré sans régénération ; ses violations sont envoyées si une suggestion force la régénération ; il n'est plus compté dans le pied de page « suggestions retirées » | `_needs_regeneration`, `_clean_report`, `FeedbackStats.strengths_removed` |
+| 4 | La limite de 250 mots ne compte plus « avant » ; coupe dans l'ordre `structure`, `hors_cv`, puis reformulations (une reformulation vérifiée reste toujours), puis points forts au-delà de deux. Même ordre pour le plafond de 4 points à améliorer | `_display_words`, `_trim_to_word_limit`, `_drop_index` |
+| 5 | Cache sur le premier message utilisateur ; `cache_creation_input_tokens` et `cache_read_input_tokens` relevés, dans le log et dans la recette | `iter_feedback`, `_call` |
+| 6 | Style attendu d'une reformulation, avec un exemple fictif accepté et un exemple refusé | `_build_instructions` |
+| 7 | Citer toutes les lignes d'une phrase, jamais un fragment | `_build_instructions` |
+| 8 | `competence(s)`, `projet(s)`, `outil(s)`, `jour(s)`, `travailler`, `capacite(s)`, `quotidien(ne)(s)` ajoutés aux mots génériques d'annonce. **« environnement » écarté** : ajouté seul, il fait baisser l'AUC de calibration (0,956 → 0,948) ; il désigne une partie du métier dans certaines offres (« environnement technique », « hygiène et environnement ») | `semantic_scorer._JOB_AD_STOP_WORDS` |
+
+#### Effet de l'ajustement 8 sur le score CV / offre (`measure_scoring.py --fr-set`)
+
+Avant : worktree de `1fe7dcf` (`--src-root`). Calibration : 120 paires, dont 12 adaptées ; réservoir : 1 488 paires, dont 119 adaptées.
+
+| AUC | Calibration avant | Calibration après | Réservoir avant | Réservoir après |
+|---|---|---|---|---|
+| overall (score affiché) | 0,956 | **0,961** | 0,916 | **0,920** |
+| mots-clés | 0,957 | 0,959 | 0,895 | 0,901 |
+| sémantique | 0,873 | 0,873 | 0,869 | 0,869 |
+
+Seuils : la règle de calibration (seuil le plus haut gardant ≥ 90 % des offres adaptées) donne toujours **28,5**. Au réservoir, à 28,5 : rappel 0,87 (inchangé), taux de faux positifs 0,17 (inchangé), précision 0,30 → 0,31. `MATCH_SCORE_MIN` et `MATCH_SCORE_GOOD` restent tels quels.
+
+Ablation, mot par mot, faite sur ces mêmes données : le choix d'écarter « environnement » vient de la calibration, et le réservoir le confirme (0,9199 avec, 0,9195 sans, contre 0,9165 avant), mais avec 12 paires adaptées en calibration ce choix reste fragile.
+
+#### Critères d'acceptation, comparés
+
+| # | Critère | Recette 1 | Recette 2 | Statut |
+|---|---|---|---|---|
+| 1 | 8 cas bloqués avec le bon code | 8/8 | 8/8 (`tests/test_rewrite_verifier.py`) | ✅ |
+| 2 | ≤ 20 % des suggestions retirées après régénération | 7 / 26 = 26,9 % | **0 / 28 = 0 %** | ❌ → ✅ |
+| 3 | ≥ 80 % des feedbacks avec au moins une suggestion vérifiée | 11 / 14 = 78,6 % | **14 / 14 = 100 %** | ❌ → ✅ |
+| 4 | coût moyen ≤ 0,05 $ | 0,053 $ | **0,038 $** (0,029 à 0,041 sans régénération, 0,047 à 0,060 avec) | ❌ → ✅ |
+
+| Indicateur | Recette 1 | Recette 2 |
+|---|---|---|
+| Taux de régénération | 13 / 14 = 93 % | **4 / 14 = 29 %** |
+| Appels | 27 | 18 |
+| Coût total | 0,745 $ | 0,530 $ |
+| Latence (appels compris) : moyenne / max / sans régénération | 22,1 s / 33,1 s / 14,1 s | 20,7 s / **41,5 s** / 16,9 s |
+| JSON invalide | 0 / 27 | 0 / 18 |
+| Auto-certification | 0 | 0 |
+| Codes au premier tour | `JD_KEYWORD_ABSENT` 17, `NEW_TERM` 15, `STRENGTH_UNSUPPORTED` 10, `CROSS_ENTRY` 2, `TRAINING_AS_PRACTICE` 2 | `STRENGTH_UNSUPPORTED` 16, `JD_KEYWORD_ABSENT` 8, `TRAINING_AS_PRACTICE` 4, `NEW_TERM` 4 |
+| Éléments coupés par la limite de mots | 12 | 9 (dont 1 reformulation vérifiée, cas `synth_reconversion_fr`) |
+| Points forts retirés | comptés avec les suggestions | 16 ; 7 feedbacks sur 14 n'affichent plus qu'un point fort, aucun n'en affiche zéro |
+| Sortie par appel | 720 tokens | 817 tokens |
+
+Un seul passage par cas : les écarts d'un cas à l'autre (le LLM ne répond pas deux fois pareil) ne sont pas mesurés, et l'effet de chaque ajustement n'est pas isolé. Plus aucun `NEW_TERM` dû à une traduction ou à « qu' » dans les violations du premier tour.
+
+#### Cache (ajustement 5), mesuré
+
+- Chaque premier appel a écrit le préfixe en cache (5 487 tokens en moyenne) ; **chacune des 4 régénérations l'a relu** (`cache_read_input_tokens` = tokens écrits, de 5 137 à 5 383). Entrée non mise en cache : 278 tokens par appel.
+- Bilan : surcoût d'écriture 76 820 × 0,75 $/M = 0,058 $ ; gain de lecture 21 063 × 2,7 $/M = 0,057 $. **Neutre (+0,001 $ sur 14 feedbacks)**, car r = 29 % est au seuil de rentabilité (28 %). Les ajustements 3 et 8 ont fait baisser r bien plus que prévu ; si r baisse encore, le cache coûtera un peu plus qu'il ne rapporte (au pire + 0,004 $ par feedback, à r = 0).
+
+#### Ce qui reste
+
+1. **Les points forts maigrissent.** `STRENGTH_UNSUPPORTED` est devenu le premier code (16 au premier tour ; au final, 16 points forts retirés : 13 `STRENGTH_UNSUPPORTED`, 4 `JD_KEYWORD_ABSENT`, un point fort pouvant cumuler les deux) : un point fort nomme un mot-clé présent dans le CV (« gestion », « qualité », « maçonnerie », « business », « data »…) mais cite des lignes qui ne le contiennent pas. Avant l'ajustement 3, ces cas forçaient une régénération ; maintenant, le point fort disparaît. Pistes, à mesurer : demander dans le prompt de citer toutes les lignes où figure chaque mot-clé nommé (le tableau des mots-clés n'en donne que deux) ; ou accepter un mot-clé présent dans le même poste ou projet que les lignes citées.
+2. **Un rapport régénéré ignore la limite de mots** : `synth_reconversion_fr`, ~420 mots écrits par Claude pour 200 demandés ; 4 éléments coupés, dont une reformulation vérifiée (la seconde est restée, comme prévu). Piste : rappeler la limite dans la demande de régénération.
+3. **Latence** : 16,9 s sans régénération (14,1 s avant), sortie plus longue (817 tokens contre 720, avec les nouvelles consignes) ; 41,5 s au pire avec régénération.
+
+Les quatre critères d'acceptation sont atteints. **4c n'est pas déployé** : décision à prendre après lecture de ce rapport.

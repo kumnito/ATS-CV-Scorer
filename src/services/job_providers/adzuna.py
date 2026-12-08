@@ -5,11 +5,19 @@ from typing import Optional
 import httpx
 
 from src.core.schemas import JobListing
-from src.services.job_providers.base import JobProvider, describe_http_error
+from src.services.job_providers.base import (
+    JobProvider,
+    LocationArg,
+    SearchLocation,
+    describe_http_error,
+)
 
 logger = logging.getLogger(__name__)
 
 _BASE_URL = "https://api.adzuna.com/v1/api/jobs"
+# Adzuna returns at most 50 results per page, whatever results_per_page asks
+# (measured 2026-12-08: 100 requested, 50 returned).
+MAX_RESULTS_PER_PAGE = 50
 
 
 class AdzunaProvider(JobProvider):
@@ -53,7 +61,7 @@ class AdzunaProvider(JobProvider):
     def search(
         self,
         query: str,
-        location: Optional[str] = None,
+        location: LocationArg = None,
         max_results: int = 20,
         distance: Optional[int] = None,
     ) -> list[JobListing]:
@@ -67,11 +75,12 @@ class AdzunaProvider(JobProvider):
             "app_id": self.app_id,
             "app_key": self.app_key,
             "what": query,
-            "results_per_page": max_results,
+            "results_per_page": max(1, min(max_results, MAX_RESULTS_PER_PAGE)),
             "content-type": "application/json",
         }
-        if location:
-            params["where"] = location
+        place = SearchLocation.coerce(location)
+        if place:
+            params["where"] = place.label
             if distance is not None:
                 params["distance"] = distance
 

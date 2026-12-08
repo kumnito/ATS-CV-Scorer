@@ -6,7 +6,12 @@ from typing import Optional
 import httpx
 
 from src.core.schemas import JobListing
-from src.services.job_providers.base import JobProvider, describe_http_error
+from src.services.job_providers.base import (
+    JobProvider,
+    LocationArg,
+    SearchLocation,
+    describe_http_error,
+)
 from src.services.job_providers.oauth2_token_manager import OAuth2TokenManager
 
 logger = logging.getLogger(__name__)
@@ -16,7 +21,9 @@ _SEARCH_URL = "https://api.francetravail.io/partenaire/offresdemploi/v2/offres/s
 _SCOPE = "api_offresdemploiv2 o2dsoffre"
 
 _SEARCH_RADIUS_KM = 30
-_SEARCH_RANGE = "0-14"  # 15 results
+# The API refuses a range wider than 150 results ("0-149"; "0-150" → HTTP 400,
+# measured 2026-12-08). 206 = partial content (more results exist), 204 = none.
+MAX_RANGE = 150
 
 _SALARY_NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)?")
 
@@ -58,7 +65,7 @@ class FranceTravailProvider(JobProvider):
     def search(
         self,
         query: str,
-        location: Optional[str] = None,
+        location: LocationArg = None,
         max_results: int = 20,
         distance: Optional[int] = None,
     ) -> list[JobListing]:
@@ -73,14 +80,9 @@ class FranceTravailProvider(JobProvider):
             logger.warning("France Travail: unable to obtain an OAuth2 token — skipping job search.")
             return []
 
-        params: dict = {
-            "motsCles": query,
-            "rayon": distance if distance is not None else _SEARCH_RADIUS_KM,
-            "range": _SEARCH_RANGE,
-        }
-        department = _extract_department_code(location)
-        if department:
-            params["departement"] = department
+        size = max(1, min(max_results, MAX_RANGE))
+        params: dict = {"motsCles": query, "range": f"0-{size - 1}"}
+        params.update(_location_params(SearchLocation.coerce(location), distance))
 
         try:
             response = self._client.get(
@@ -111,26 +113,28 @@ class FranceTravailProvider(JobProvider):
             )
             return []
 
+        if response.status_code == 204:  # no offer matches: not an error
+            return []
         results = response.json().get("resultats", [])
         return [_to_job_listing(item) for item in results[:max_results]]
 
 
-def _extract_department_code(location: Optional[str]) -> Optional[str]:
-    """Derive a French department code from a postal code (e.g. "59170 Croix" -> "59").
-
-    France Travail's `commune` param expects an INSEE code, which isn't available
-    from the CV pipeline — `departement` (derived from the postal code) is used
-    instead. Free-text locations (region names, cities without digits) are ignored
-    and the search falls back to nationwide (no location filter).
-    """
-    if not location:
-        return None
-    digits = re.sub(r"\D", "", location)
-    if len(digits) >= 5:
-        return digits[:2]
-    if len(digits) in (2, 3):
-        return digits
-    return None
+def _location_params(place: Optional[SearchLocation], distance: Optional[int]) -> dict:
+    """France Travail location filter: the INSEE commune with a radius (km),
+    else the department, else the region; nothing (whole of France) without a
+    validated location."""
+    if place is None:
+        return {}
+    if place.insee_code:
+        return {
+            "commune": place.insee_code,
+            "distance": distance if distance is not None else _SEARCH_RADIUS_KM,
+        }
+    if place.department:
+        return {"departement": place.department}
+    if place.region_code:
+        return {"region": place.region_code}
+    return {}
 
 
 def _parse_salary_min(salary: str) -> Optional[float]:

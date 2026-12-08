@@ -1070,7 +1070,7 @@ def on_cv_upload(cv_file, vision_calls, consent):
         quality_report,
         _format_cv_context_strip(parsed_cv, quality_report),
         gr.update(interactive=True),
-        gr.update(value=parsed_cv.job_title or ""),
+        gr.update(value=parsed_cv.target_title or ""),  # header title only, never a past position
         vision_calls,
         cv_embedding,
         _format_metrics_html(normalized_cv, quality_report),
@@ -1238,22 +1238,30 @@ def _search_reset_outputs(status: str) -> list:
     return outputs + _empty_job_slots()
 
 
+def _location_display(result) -> str:
+    """Where the offers were searched: exactly what the providers received."""
+    if not result.location_used:
+        return "France entière (aucune localisation reconnue sur le CV)"
+    radius = f" (rayon {result.radius_km} km)" if result.radius_km else ""
+    return f"{result.location_used}{radius}"
+
+
 def on_search(parsed_cv, region, title_override, cv_embedding, active_providers, consent):
     if not consent:
         return _search_reset_outputs(CONSENT_REQUIRED_MD)
     if parsed_cv is None:
         return _search_reset_outputs("⚠️ Uploadez d'abord votre CV en onglet 1.")
 
-    # Apply user's title override before searching
+    # The title typed (or kept) by the user is the title aimed for: queries start from it.
     if title_override and title_override.strip():
-        parsed_cv = parsed_cv.model_copy(update={"job_title": title_override.strip()})
+        title = title_override.strip()
+        parsed_cv = parsed_cv.model_copy(update={"job_title": title, "target_title": title})
 
     result = find_matching_jobs(
         parsed_cv,
         _orchestrator,
         _semantic_scorer,
         cv_embedding=cv_embedding,
-        max_results=MAX_JOB_RESULTS,
         region=region or None,
         active_providers=active_providers,
     )
@@ -1267,22 +1275,14 @@ def on_search(parsed_cv, region, title_override, cv_embedding, active_providers,
         if len(result.queries_used) > 1:
             extras = ", ".join(f'"{q}"' for q in result.queries_used[1:])
             query_display += f" · variantes : {extras}"
-        if result.location_used:
-            loc_radius = " (30 km)" if parsed_cv.location and not region else ""
-            query_display += f" · 📍 {result.location_used}{loc_radius}"
+        query_display += f" · 📍 {_location_display(result)}"
 
     # Build the profile summary line for the status header
+    profile_line = f"**Profil :** {parsed_cv.target_title or '_non déterminé_'}"
     if region:
-        profile_line = f"**Profil :** {parsed_cv.job_title or '_non déterminé_'} · 🗺️ {region}"
+        profile_line += f" · 🗺️ {region}"
     else:
-        profile_line = f"**Profil :** {parsed_cv.job_title or '_non déterminé_'}"
-        if parsed_cv.location:
-            loc_display = (
-                f"{parsed_cv.postal_code} {parsed_cv.location}".strip()
-                if parsed_cv.postal_code
-                else parsed_cv.location
-            )
-            profile_line += f" · 📍 {loc_display} (rayon 30 km)"
+        profile_line += f" · 📍 {_location_display(result)}"
 
     few_results_note = (
         "\n\n⚠️ Peu d'offres correspondantes trouvées — "

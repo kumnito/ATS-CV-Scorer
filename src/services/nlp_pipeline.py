@@ -10,7 +10,6 @@ from src.core.lexicons import (
     JOB_TITLE_RE,
     LOCATION_BLOCKLIST,
     POSTAL_CODE_CITY_RE,
-    POSTAL_FIRST_RE,
     PROPER_NOUN_RUN_RE,
     SECTION_HEADERS,
     SECTOR_KEYWORDS,
@@ -18,6 +17,7 @@ from src.core.lexicons import (
     YEAR_RANGE_RE,
     PERSON_NAME_RE,
 )
+from src.core.geo import ValidatedLocation, find_in_text, validate
 from src.core.pii import clean_job_title
 from src.core.schemas import NormalizedCV
 
@@ -67,13 +67,17 @@ class NLPPipeline:
         # UI. The raw one still feeds the location cascade (postal code + city
         # glued to the title on noisy headers).
         job_title = clean_job_title(raw_job_title, name=normalized_cv.header.name)
-        location, postal_code = _cascade_location(
-            normalized_cv.raw_text,
-            raw_job_title or "",
-            sections.get("header", ""),
-            entities,
-            normalized_cv.header.location,
-            normalized_cv.header.postal_code,
+        # Queries to the job boards start from the title aimed for: the header
+        # one, else the position held today — never a past position
+        # (experience[0] stays a fallback of job_title for sector detection).
+        target_title = clean_job_title(
+            normalized_cv.header.title
+            or _extract_job_title(sections.get("header", ""))
+            or _current_position_title(normalized_cv),
+            name=normalized_cv.header.name,
+        )
+        place = _resolve_location(
+            normalized_cv, raw_job_title or "", sections.get("header", ""), entities
         )
         sector = _extract_sector(normalized_cv)
 
@@ -85,8 +89,11 @@ class NLPPipeline:
             "experience_years": exp_years,
             "keywords": _extract_keywords(doc),
             "job_title": job_title,
-            "location": location,
-            "postal_code": postal_code,
+            "target_title": target_title,
+            "location": place.city if place else None,
+            "postal_code": place.postal_code if place else None,
+            "department": place.department if place else None,
+            "insee_code": place.insee_code if place else None,
             "sector": sector,
         })
 
@@ -105,6 +112,21 @@ def _extract_sector(normalized_cv: NormalizedCV) -> Optional[str]:
     for keywords, sector in SECTOR_KEYWORDS:
         if any(kw in experience_text for kw in keywords):
             return sector
+    return None
+
+
+_CURRENT_PERIOD_RE = re.compile(
+    r"aujourd|pr[ée]sent|en\s+cours|actuel|\bnow\b|\bcurrent\b|\btoday\b", re.IGNORECASE
+)
+
+
+def _current_position_title(cv: NormalizedCV) -> Optional[str]:
+    """Title of the latest position if it is still held ("2020 - Aujourd'hui")."""
+    if not cv.experience:
+        return None
+    latest = cv.experience[0]
+    if latest.title and latest.period and _CURRENT_PERIOD_RE.search(latest.period):
+        return latest.title
     return None
 
 
@@ -193,48 +215,41 @@ def _has_street_token(candidate: str) -> bool:
     return bool(STREET_TOKENS & tokens)
 
 
-def _cascade_location(
-    raw_text: str,
-    job_title: str,
+def _resolve_location(
+    cv: NormalizedCV,
+    raw_job_title: str,
     header_text: str,
     entities: dict[str, list[str]],
-    structured_location: Optional[str],
-    structured_postal: Optional[str],
-) -> tuple[Optional[str], Optional[str]]:
-    """Extract (location, postal_code) using a 4-level priority cascade."""
-    if structured_location:
-        return structured_location, structured_postal
+) -> Optional[ValidatedLocation]:
+    """The CV's location, validated against the official commune list, or None.
 
-    # Priority 1 — postal-first regex on full raw text ("59170 Croix").
-    # Tried before the combined POSTAL_CODE_CITY_RE because the city-first
-    # alternative can consume a street name as the "city"
-    # (e.g. "Jean Jaurès, 59170" matches before "59170 Croix").
-    for m in POSTAL_FIRST_RE.finditer(raw_text):
-        city, pc = m.group(2), m.group(1)
-        if city and not _has_street_token(city):
-            return city.strip().title(), structured_postal or pc
-
-    # Priority 1b — city-first regex on full raw text ("Croix, 59170")
-    for m in POSTAL_CODE_CITY_RE.finditer(raw_text):
-        if m.group(3):  # city-first match only
-            city, pc = m.group(3), m.group(4)
-            if city and not _has_street_token(city):
-                return city.strip().title(), structured_postal or pc
-
-    # Priority 2 — postal-first regex on noisy job_title field
-    if job_title:
-        for m in POSTAL_FIRST_RE.finditer(job_title):
-            city, pc = m.group(2), m.group(1)
-            if city and not _has_street_token(city):
-                return city.strip().title(), structured_postal or pc
-        for m in POSTAL_CODE_CITY_RE.finditer(job_title):
-            if m.group(3):
-                city, pc = m.group(3), m.group(4)
-                if city and not _has_street_token(city):
-                    return city.strip().title(), structured_postal or pc
-
-    # Priority 3 & 4 — NER with LOCATION_BLOCKLIST + street filter
-    return _extract_location(header_text, entities), structured_postal
+    Only a validated value reaches the job boards (audit RGPD 2026-12-08):
+    spaCy NER took the candidate's surname or "IA" for
+    a city. Sources by decreasing reliability: the header's own location
+    field ("Croix (59) — métropole lilloise"), the header lines, the raw
+    title (city glued to it on noisy headers), the whole text (postal code +
+    city first: "59170 Croix" before a street name), then NER candidates,
+    kept only when exactly one commune bears that name. A value matching the
+    header name is always rejected.
+    """
+    name = cv.header.name
+    header_lines = "\n".join(ln.text for ln in cv.section_lines if ln.section == "header")
+    sources = (
+        lambda: find_in_text(cv.header.location or "", person_name=name),
+        lambda: validate(cv.header.location, cv.header.postal_code, person_name=name),
+        lambda: find_in_text(header_lines, person_name=name),
+        lambda: find_in_text(raw_job_title, person_name=name),
+        lambda: find_in_text(cv.raw_text, person_name=name),
+    )
+    for source in sources:
+        found = source()
+        if found is not None:
+            return found
+    for candidate in _location_candidates(header_text, entities):
+        found = validate(candidate, person_name=name)
+        if found is not None:
+            return found
+    return None
 
 
 def _clean_location_candidate(raw: str) -> Optional[str]:
@@ -247,10 +262,17 @@ def _clean_location_candidate(raw: str) -> Optional[str]:
 def _extract_location(
     header_text: str, entities: dict[str, list[str]]
 ) -> Optional[str]:
+    candidates = _location_candidates(header_text, entities)
+    return candidates[0] if candidates else None
+
+
+def _location_candidates(header_text: str, entities: dict[str, list[str]]) -> list[str]:
+    """Unvalidated city candidates: postal match in the header, else NER
+    locations (blocklist and street names filtered), header mentions first."""
     postal_match = POSTAL_CODE_CITY_RE.search(header_text)
     if postal_match:
         city = postal_match.group(2) or postal_match.group(3)
-        return city.strip().title() if city else None
+        return [city.strip().title()] if city else []
 
     locations = list(
         dict.fromkeys(
@@ -265,14 +287,11 @@ def _extract_location(
             )
         )
     )
-    if not locations:
-        return None
-    in_header = [
+    in_header = sorted(
         (header_text.index(loc), loc) for loc in locations if loc in header_text
-    ]
-    if in_header:
-        return min(in_header)[1]
-    return locations[0]
+    )
+    first = [loc for _, loc in in_header]
+    return first + [loc for loc in locations if loc not in first]
 
 
 def _extract_skills(text: str) -> list[str]:

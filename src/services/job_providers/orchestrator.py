@@ -2,7 +2,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 
 from src.core.schemas import JobListing
-from src.services.job_providers.base import JobProvider, describe_http_error
+from src.services.job_providers.base import JobProvider, LocationArg, describe_http_error
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ class JobSearchOrchestrator:
     def search(
         self,
         query: str,
-        location: str | None = None,
+        location: LocationArg = None,
         active_providers: list[str] | None = None,
         max_results: int = 20,
         distance: int | None = None,

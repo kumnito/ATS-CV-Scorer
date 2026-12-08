@@ -20,6 +20,7 @@ import re
 from functools import lru_cache
 from typing import Optional
 
+from src.core.geo import mentions_location
 from src.core.text_norm import fold
 
 NAME = "[NOM]"
@@ -224,8 +225,9 @@ def identity_free_segments(line: str, name_re: Optional[re.Pattern], location: O
 
     "Senior Backend Engineer - Lyon, France" → "Senior Backend Engineer";
     "AI Engineer — IA générative" is kept whole. A segment is dropped if it
-    holds a placeholder once scrubbed, the candidate's city, or reads
-    "City, Country".
+    holds a placeholder once scrubbed, the candidate's city, reads
+    "City, Country", or names a place by its department or postal code
+    ("Croix (59)").
     """
     parts = TITLE_SEGMENT_SPLIT_RE.split(line.strip())
     loc = fold(location) if location else None
@@ -240,6 +242,7 @@ def identity_free_segments(line: str, name_re: Optional[re.Pattern], location: O
             scrubbed != seg
             or (loc and re.search(rf"(?<!\w){re.escape(loc)}(?!\w)", f))
             or _CITY_COUNTRY_RE.match(seg)
+            or mentions_location(seg)
             or f.strip(" ,.") in _COUNTRIES
         ):
             continue

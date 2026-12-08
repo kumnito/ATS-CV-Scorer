@@ -7,8 +7,11 @@ from typing import Any, Optional
 
 import numpy as np
 
+from src.core import geo
+from src.core.geo import REGION_CODES
 from src.core.lexicons import JOB_TITLE_RE, JOB_TITLE_SYNONYMS
 from src.core.schemas import NormalizedCV, RankedJobMatch
+from src.services.job_providers.base import SearchLocation
 from src.services.semantic_scorer import MATCH_SCORE_MIN, SemanticScorer
 
 logger = logging.getLogger(__name__)
@@ -20,32 +23,20 @@ _SENIORITY_RE = re.compile(
     r"\b(junior|senior|lead|principal|staff|intern|associate)\b", re.IGNORECASE
 )
 
-# Adzuna's geocoding only resolves well-known places — small towns/suburbs
-# (e.g. "Croix" near Lille) silently return 0 results. Offering the 13
-# metropolitan French regions as a manual fallback keeps the search scoped
-# to a place the user actually cares about, instead of the geocoding gap
-# forcing a blind nationwide search (which surfaced irrelevant Paris-area
-# listings for a CV located near Lille).
-FRANCE_REGIONS: list[str] = [
-    "Auvergne-Rhône-Alpes",
-    "Bourgogne-Franche-Comté",
-    "Bretagne",
-    "Centre-Val de Loire",
-    "Corse",
-    "Grand Est",
-    "Hauts-de-France",
-    "Île-de-France",
-    "Normandie",
-    "Nouvelle-Aquitaine",
-    "Occitanie",
-    "Pays de la Loire",
-    "Provence-Alpes-Côte d'Azur",
-]
+# The 13 metropolitan French regions, offered as a manual choice that takes
+# priority over the CV location (validated list: geo.REGION_CODES).
+FRANCE_REGIONS: list[str] = list(REGION_CODES)
 
-# Search radius (km) around the location detected in the CV — keeps results
-# relevant to where the candidate actually lives rather than scattered
-# nationwide.
+# Search radius (km) around the commune (or postal code) of the CV — keeps
+# results relevant to where the candidate actually lives rather than
+# scattered nationwide. A department alone is searched as a whole.
 _CV_LOCATION_RADIUS_KM = 30
+
+# Offers requested from each source for each query. Adzuna caps a page at 50,
+# France Travail a range at 150; the cost is the encoding time of score_many,
+# not the API quotas (one call per source and query whatever the size).
+# Measured with benchmarks/measure_pagination.py.
+RESULTS_PER_QUERY = 30
 
 # Offers scoring below this threshold are considered low-quality matches
 # (calibration: see semantic_scorer.MATCH_SCORE_MIN).
@@ -60,7 +51,8 @@ _FEW_RESULTS_THRESHOLD = 3
 class JobSearchResult:
     matches: list[RankedJobMatch]
     queries_used: list[str]
-    location_used: Optional[str]
+    location_used: Optional[str]    # label sent to the providers; None = whole of France
+    radius_km: Optional[int] = None
     few_results: bool = False
     source_counts: dict[str, int] = field(default_factory=dict)
     duplicates_removed: int = 0
@@ -83,8 +75,10 @@ def _trim_title_for_query(title: str) -> str:
 
 
 def _build_query(parsed_cv: NormalizedCV) -> str:
-    if parsed_cv.job_title:
-        cleaned = _SENIORITY_RE.sub("", parsed_cv.job_title)
+    """Base query: the title aimed for (header or typed by the user), never a
+    past position; the first three skills when the CV states no title."""
+    if parsed_cv.target_title:
+        cleaned = _SENIORITY_RE.sub("", parsed_cv.target_title)
         cleaned = _trim_title_for_query(re.sub(r"\s+", " ", cleaned).strip())
         if cleaned:
             return cleaned
@@ -101,35 +95,51 @@ def _find_synonym_queries(title: str) -> list[str]:
 
 
 def _build_queries(parsed_cv: NormalizedCV) -> list[str]:
-    """Build 1–3 query variants: base title, synonym, and/or title+sector."""
+    """1–2 queries: the base title and a synonym of it.
+
+    No sector variant: ``NormalizedCV.sector`` is read in the past positions
+    ("AI Engineer transport" for a former transport manager).
+    """
     base = _build_query(parsed_cv)
     if not base:
         return []
 
     queries = [base]
-
-    # Synonym variant — diversifies beyond the exact extracted title
-    if parsed_cv.job_title:
-        alts = _find_synonym_queries(parsed_cv.job_title)
+    if parsed_cv.target_title:
+        alts = _find_synonym_queries(parsed_cv.target_title)
         if alts and alts[0] not in queries:
             queries.append(alts[0])
+    return queries
 
-    # Sector-enriched variant — only when the sector word is not already in base
-    if parsed_cv.sector and parsed_cv.job_title and parsed_cv.sector.lower() not in base.lower():
-        cleaned = _SENIORITY_RE.sub("", parsed_cv.job_title)
-        trimmed = _trim_title_for_query(re.sub(r"\s+", " ", cleaned).strip())
-        enriched = f"{trimmed} {parsed_cv.sector}".strip()
-        if enriched and enriched not in queries:
-            queries.append(enriched)
 
-    return queries[:3]
+def _search_location(
+    parsed_cv: NormalizedCV, region: Optional[str]
+) -> tuple[Optional[SearchLocation], Optional[int]]:
+    """(location, radius) sent to the providers; (None, None) = whole of France.
+
+    The region chosen by the user always takes priority. The CV location is
+    validated again here, where it leaves for the providers: only a real
+    postal code, department or commune, never a value matching the name.
+    """
+    if region:
+        return SearchLocation.from_region(region), None
+    place = geo.validate(
+        parsed_cv.location,
+        parsed_cv.postal_code,
+        parsed_cv.department,
+        person_name=parsed_cv.header.name,
+    )
+    if place is None:
+        return None, None
+    radius = _CV_LOCATION_RADIUS_KM if (place.insee_code or place.postal_code) else None
+    return SearchLocation.from_validated(place), radius
 
 
 def find_matching_jobs(
     parsed_cv: NormalizedCV,
     job_search: Any,
     scorer: SemanticScorer,
-    max_results: int = 20,
+    max_results: int = RESULTS_PER_QUERY,
     region: str | None = None,
     cv_embedding: Optional[np.ndarray] = None,
     active_providers: Optional[list[str]] = None,
@@ -138,29 +148,9 @@ def find_matching_jobs(
     if not queries:
         return JobSearchResult(matches=[], queries_used=[], location_used=None)
 
-    # Determine location and distance for Adzuna
-    location_used: Optional[str] = None
-    distance: Optional[int] = None
-    if region:
-        # User's explicit region always takes priority — avoids Adzuna
-        # geocoding ambiguous city names (e.g. "Croix" → Pont-Croix/Finistère
-        # instead of Croix/59 near Lille) regardless of whether the city
-        # search would return results.
-        location_used = region
-    elif parsed_cv.location:
-        # Include postal code when available for precise Adzuna geocoding:
-        # "59170 Croix" is unambiguous, "Croix" alone is not.
-        location_used = (
-            f"{parsed_cv.postal_code} {parsed_cv.location}".strip()
-            if parsed_cv.postal_code
-            else parsed_cv.location
-        )
-        distance = _CV_LOCATION_RADIUS_KM
-    else:
-        return JobSearchResult(matches=[], queries_used=queries, location_used=None)
+    location, distance = _search_location(parsed_cv, region)
 
     # Run each query and collect unique listings by URL
-    results_per_query = max(5, max_results // len(queries))
     seen_urls: set[str] = set()
     all_listings = []
 
@@ -168,9 +158,9 @@ def find_matching_jobs(
     for query in queries:
         listings = job_search.search(
             query=query,
-            location=location_used,
+            location=location,
             distance=distance,
-            max_results=results_per_query,
+            max_results=max_results,
             active_providers=active_providers,
         )
         total_listings_seen += len(listings)
@@ -214,7 +204,8 @@ def find_matching_jobs(
     return JobSearchResult(
         matches=final_matches,
         queries_used=queries,
-        location_used=location_used,
+        location_used=location.label if location else None,
+        radius_km=distance,
         few_results=few_results,
         source_counts=source_counts,
         duplicates_removed=duplicates_removed,

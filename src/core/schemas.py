@@ -119,8 +119,16 @@ class NormalizedCV(BaseModel):
     skills_flat: list[str] = Field(default_factory=list)
     experience_years: Optional[float] = None
     job_title: Optional[str] = None
+    # Title the candidate aims for, read in the header only (never a past
+    # position): the job-search queries start from it. None if the header
+    # holds no title.
+    target_title: Optional[str] = None
+    # Validated location only (src/core/geo.py): official commune name, its
+    # postal code, department and INSEE code. All None when in doubt.
     location: Optional[str] = None
     postal_code: Optional[str] = None
+    department: Optional[str] = None
+    insee_code: Optional[str] = None
     sector: Optional[str] = None
 
 

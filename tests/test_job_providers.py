@@ -3,10 +3,11 @@ import httpx
 from src.core.config import Settings
 from src.core.schemas import JobListing
 from src.services.job_providers.adzuna import AdzunaProvider
+from src.services.job_providers.base import SearchLocation
 from src.services.job_providers.defaults import default_active_providers
 from src.services.job_providers.france_travail import (
     FranceTravailProvider,
-    _extract_department_code,
+    _location_params,
     _parse_salary_min as _ft_parse_salary_min,
 )
 from src.services.job_providers.jooble import JoobleProvider, _parse_salary_min
@@ -331,8 +332,39 @@ def test_france_travail_provider_search_maps_results_to_job_listings():
     assert listing.source_color == "#2563eb"
 
     search_request = requests[-1]
-    assert search_request.url.params["departement"] == "59"
+    # Validated commune → INSEE code + radius (the old "rayon" is not an API parameter).
+    assert search_request.url.params["commune"] == "59163"
+    assert search_request.url.params["distance"] == "30"
+    assert "rayon" not in search_request.url.params
+    assert "departement" not in search_request.url.params
+    assert search_request.url.params["range"] == "0-19"
     assert search_request.headers["authorization"] == "Bearer tok-123"
+
+
+def test_france_travail_204_means_no_result_not_an_error(caplog):
+    # Recette 2026-12-08: a 204 No Content raised JSONDecodeError, logged by
+    # the orchestrator as a provider failure.
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "access_token" in str(request.url):
+            return httpx.Response(200, json=_TOKEN_PAYLOAD)
+        return httpx.Response(204)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = FranceTravailProvider(client_id="id", client_secret="secret", client=client)
+    orchestrator = JobSearchOrchestrator([provider])
+
+    with caplog.at_level("WARNING"):
+        assert orchestrator.search(query="Data Scientist") == []
+    assert not caplog.records
+
+
+def test_france_travail_range_is_capped_at_150_results():
+    client, requests = _ft_client()
+    provider = FranceTravailProvider(client_id="id", client_secret="secret", client=client)
+
+    provider.search(query="Data Scientist", max_results=500)
+
+    assert requests[-1].url.params["range"] == "0-149"
 
 
 def test_france_travail_provider_company_defaults_when_missing():
@@ -415,20 +447,38 @@ def test_france_travail_provider_check_availability_token_failure():
     assert provider.check_availability() == (False, 0.0)
 
 
-def test_extract_department_code_from_postal_code():
-    assert _extract_department_code("59170 Croix") == "59"
+def test_ft_location_params_use_the_insee_commune_with_a_radius():
+    place = SearchLocation.coerce("59170 Croix")
+    assert _location_params(place, 30) == {"commune": "59163", "distance": 30}
 
 
-def test_extract_department_code_from_department_only():
-    assert _extract_department_code("59") == "59"
+def test_ft_location_params_fall_back_to_department_then_region():
+    assert _location_params(SearchLocation(label="Nord", department="59"), None) == {
+        "departement": "59"
+    }
+    assert _location_params(SearchLocation.from_region("Hauts-de-France"), None) == {
+        "region": "32"
+    }
 
 
-def test_extract_department_code_returns_none_for_region_name():
-    assert _extract_department_code("Hauts-de-France") is None
+def test_ft_location_params_are_empty_without_location():
+    assert _location_params(None, 30) == {}
 
 
-def test_extract_department_code_returns_none_without_location():
-    assert _extract_department_code(None) is None
+# ── SearchLocation : seule une localisation validée part vers les fournisseurs ──
+
+
+def test_search_location_coerce_accepts_only_validated_places():
+    assert SearchLocation.coerce("59170 Croix").label == "59170 Croix"
+    assert SearchLocation.coerce("Croix (59) — métropole lilloise").label == "59170 Croix"
+    assert SearchLocation.coerce("Hauts-de-France").region_code == "32"
+    assert SearchLocation.coerce("Paris").label == "75001 Paris"
+
+
+def test_search_location_coerce_rejects_unknown_or_ambiguous_text():
+    # A surname, an acronym read by NER, a city shared by two departments.
+    for text in ("Marvaldi", "IA", "Croix", "Docker", ""):
+        assert SearchLocation.coerce(text) is None
 
 
 def test_france_travail_parse_salary_min_extracts_first_number():

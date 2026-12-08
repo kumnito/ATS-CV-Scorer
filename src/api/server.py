@@ -18,7 +18,7 @@ from src.services.claude_feedback import (
 )
 from src.services.cv_quality_scorer import CVQualityScorer
 from src.services.cv_transformer import CVTransformer
-from src.services.job_matcher import find_matching_jobs
+from src.services.job_matcher import RESULTS_PER_QUERY, find_matching_jobs
 from src.services.job_providers.adzuna import AdzunaProvider
 from src.services.job_providers.defaults import default_active_providers
 from src.services.job_providers.jooble import JoobleProvider
@@ -138,7 +138,9 @@ async def score_cv(
 async def find_jobs(
     cv_file: UploadFile = File(..., description="PDF résumé/CV"),
     max_results: int = Form(
-        20, description="Maximum number of job listings to fetch and score"
+        RESULTS_PER_QUERY,
+        description="Job listings requested from each source for each query "
+        "(Adzuna caps at 50, France Travail at 150)",
     ),
 ):
     async with _tmp_pdf(cv_file) as tmp_path:

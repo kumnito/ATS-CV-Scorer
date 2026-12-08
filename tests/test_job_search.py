@@ -98,11 +98,11 @@ def test_search_passes_distance_param_only_when_location_and_distance_given():
         client=httpx.Client(transport=httpx.MockTransport(handler)),
     )
 
-    provider.search(query="ML Engineer", location="Croix", distance=30)
+    provider.search(query="ML Engineer", location="59170 Croix", distance=30)
     provider.search(query="ML Engineer", location="Hauts-de-France")
     provider.search(query="ML Engineer")
 
-    assert captured[0].url.params["where"] == "Croix"
+    assert captured[0].url.params["where"] == "59170 Croix"
     assert captured[0].url.params["distance"] == "30"
     assert "where" in captured[1].url.params
     assert "distance" not in captured[1].url.params
@@ -116,3 +116,35 @@ def test_search_returns_empty_list_on_http_error():
     )
 
     assert provider.search(query="ML Engineer") == []
+
+
+def test_search_sends_no_where_for_an_unvalidated_location():
+    # A surname or "IA" read by NER never reaches Adzuna (recette RGPD 2026-12-08).
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200, json=_SAMPLE_PAYLOAD)
+
+    provider = AdzunaProvider(
+        app_id="id", app_key="key", client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    provider.search(query="ML Engineer", location="Marvaldi", distance=30)
+    provider.search(query="ML Engineer", location="IA", distance=30)
+
+    assert all("where" not in r.url.params and "distance" not in r.url.params for r in captured)
+
+
+def test_results_per_page_is_capped_at_adzuna_maximum():
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200, json=_SAMPLE_PAYLOAD)
+
+    provider = AdzunaProvider(
+        app_id="id", app_key="key", client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    provider.search(query="ML Engineer", max_results=200)
+
+    assert captured[0].url.params["results_per_page"] == "50"

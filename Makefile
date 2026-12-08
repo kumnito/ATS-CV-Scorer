@@ -1,4 +1,4 @@
-.PHONY: install install-dev run dev test lint format clean update-lexicons install-ocr benchmark benchmark-sectoriel fixtures
+.PHONY: install install-dev run dev test lint format clean update-lexicons update-communes install-ocr benchmark benchmark-sectoriel fixtures
 
 VENV := .venv
 PYTHON := $(VENV)/bin/python
@@ -31,6 +31,9 @@ format: install-dev
 
 update-lexicons: install
 	$(PYTHON) -m src.services.lexicon_builder --force
+
+update-communes: install
+	$(PYTHON) scripts/update_communes.py
 
 install-ocr: install
 	sudo apt-get install -y tesseract-ocr tesseract-ocr-fra poppler-utils

@@ -5,7 +5,12 @@ from typing import Optional
 import httpx
 
 from src.core.schemas import JobListing
-from src.services.job_providers.base import JobProvider, describe_http_error
+from src.services.job_providers.base import (
+    JobProvider,
+    LocationArg,
+    SearchLocation,
+    describe_http_error,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +40,7 @@ class JoobleProvider(JobProvider):
     def search(
         self,
         query: str,
-        location: Optional[str] = None,
+        location: LocationArg = None,
         max_results: int = 20,
         distance: Optional[int] = None,
     ) -> list[JobListing]:
@@ -46,8 +51,9 @@ class JoobleProvider(JobProvider):
             return []
 
         payload: dict = {"keywords": query}
-        if location:
-            payload["location"] = location
+        place = SearchLocation.coerce(location)
+        if place:
+            payload["location"] = place.label
             if distance is not None:
                 payload["radius"] = distance
 

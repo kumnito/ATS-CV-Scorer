@@ -404,3 +404,75 @@ def test_parse_normalized_cleans_job_title_but_keeps_location_from_raw_title(pip
 
     assert parsed.job_title == "data scientist"
     assert parsed.location == "Croix" and parsed.postal_code == "59170"
+
+
+# ---------------------------------------------------------------------------
+# Localisation validée (recette RGPD 2026-12-08) — noms fictifs
+# ---------------------------------------------------------------------------
+
+
+def test_location_city_with_department_in_header(pipeline):
+    """« Croix (59) — métropole lilloise » → Croix, 59170, département 59."""
+    from src.core.schemas import CVHeader, CVLine, NormalizedCV
+
+    lines = [
+        CVLine(id="L01", text="Lucien MARVALDI", section="header"),
+        CVLine(id="L02", text="AI Engineer · Croix (59) — métropole lilloise", section="header"),
+    ]
+    cv = NormalizedCV(
+        raw_text="Lucien MARVALDI\nAI Engineer · Croix (59) — métropole lilloise\nPython",
+        header=CVHeader(name="Lucien MARVALDI", title="AI Engineer"),
+        section_lines=lines,
+    )
+    parsed = pipeline.parse_normalized(cv)
+    assert (parsed.location, parsed.department) == ("Croix", "59")
+    assert (parsed.postal_code, parsed.insee_code) == ("59170", "59163")
+
+
+def test_location_never_takes_the_header_name(pipeline):
+    """Le nom d'en-tête, même lu comme lieu par le NER, n'est jamais une localisation."""
+    from src.core.schemas import CVHeader, NormalizedCV
+
+    cv = NormalizedCV(
+        raw_text="Paul LILLE\nData Engineer\nLille\nPython, SQL",
+        header=CVHeader(name="Paul LILLE", title="Data Engineer", location="Lille"),
+    )
+    parsed = pipeline.parse_normalized(cv)
+    assert parsed.location is None and parsed.department is None
+
+
+def test_location_rejects_ner_acronym(pipeline):
+    """« IA » (NER spaCy sur la fixture lot 4) n'est pas une commune."""
+    from src.core.schemas import CVHeader, NormalizedCV
+
+    cv = NormalizedCV(
+        raw_text="Sam Leroy\nAI Engineer — IA générative\nLangChain, RAG",
+        header=CVHeader(name="Sam Leroy", title="AI Engineer — IA générative"),
+    )
+    parsed = pipeline.parse_normalized(cv)
+    assert parsed.location != "IA"
+    assert parsed.location is None or parsed.department is not None
+
+
+def test_target_title_comes_from_the_header_never_a_past_position(pipeline):
+    from src.core.schemas import CVExperience, CVHeader, NormalizedCV
+
+    cv = NormalizedCV(
+        raw_text="Lucien MARVALDI\nResponsable d'exploitation transport",
+        header=CVHeader(name="Lucien MARVALDI"),
+        experience=[CVExperience(title="Responsable d'exploitation", company="Transports SA")],
+    )
+    parsed = pipeline.parse_normalized(cv)
+    assert parsed.job_title == "Responsable d'exploitation"  # sector detection fallback
+    assert parsed.target_title is None                        # never a search query
+
+
+def test_target_title_falls_back_to_the_position_held_today(pipeline):
+    from src.core.schemas import CVExperience, CVHeader, NormalizedCV
+
+    cv = NormalizedCV(
+        raw_text="Lucien MARVALDI\nComptable",
+        header=CVHeader(name="Lucien MARVALDI"),
+        experience=[CVExperience(title="Comptable", company="Cabinet", period="2020 - Aujourd'hui")],
+    )
+    assert pipeline.parse_normalized(cv).target_title == "Comptable"

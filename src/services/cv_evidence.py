@@ -167,9 +167,9 @@ def pseudonymize_lines(lines: list[CVLine], cv: NormalizedCV) -> list[CVLine]:
     ``cv`` must be the parsed CV: its ``job_title`` is already cleaned.
     """
     name_re = pii.name_pattern(cv.header.name)
-    # cv.location may come from spaCy NER and be wrong ("IA" on the lot-4
-    # fixture): only a city read in the header or confirmed by a postal code.
-    city = cv.header.location or (cv.location if cv.postal_code else None)
+    # cv.location is validated against the official commune list (geo.py):
+    # "Croix" read from "Croix (59)" in the header.
+    city = cv.header.location or cv.location
     title = _title_line(lines, cv.job_title, name_re, city)
     out: list[CVLine] = []
     for ln in lines:

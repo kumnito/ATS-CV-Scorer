@@ -7,6 +7,9 @@ class Settings(BaseSettings):
     )
 
     anthropic_api_key: str = ""
+    # Keep False on the Space: Vision sends the whole first page (name,
+    # contact details, photo) to Anthropic unmasked, and the privacy notice
+    # (src/ui/privacy_notice.py) states it is disabled.
     vision_llm_enabled: bool = False
     claude_model: str = "claude-sonnet-4-6"
     ocr_timeout_seconds: int = 30

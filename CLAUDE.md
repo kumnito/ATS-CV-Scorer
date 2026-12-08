@@ -32,6 +32,8 @@ src/
     sector_registry.py — 134 profils en 23 secteurs + ALL_PROFILES + GENERIC_PROFILE
     budget_guard.py    — quota global appels Claude (fichier JSON persistant)
     text_norm.py       — fold() (casse + accents) et WORD_RE, partagés parsing / scoring / vérification
+    pii.py             — données personnelles (fonctions pures) : scrub() (e-mail, tél., URL, adresse,
+                         nom → [E-MAIL]…), name_pattern(), clean_job_title(), identity_free_segments()
     pdf_glyphs.py      — réparation des puces / symboles des polices PDF standard
                          (Symbol, ZapfDingbats, "(cid:127)"), appliquée à l'extraction
   services/
@@ -46,7 +48,7 @@ src/
     cv_quality_scorer.py   — CVQualityScorer : orchestre critères + ProfileStrength
     claude_feedback.py     — ClaudeFeedback : prompt sectoriel enrichi, budget guard
     cv_evidence.py         — origines des sections, index des termes du CV (racines),
-                             preuve par mot-clé de l'offre (lot 4)
+                             preuve par mot-clé de l'offre (lot 4), pseudonymize_lines (RGPD)
     rewrite_verifier.py    — vérification déterministe des reformulations (fonctions pures, lot 4)
     lexicon_builder.py     — LexiconBuilder (ESCO) — utilisé off-line, pas en runtime
     job_matcher.py         — find_matching_jobs() : multi-requêtes, dédup, seuil
@@ -94,6 +96,7 @@ benchmarks/
 - `make lint` / `make format` couvrent `src/` et `tests/` uniquement — **pas `app.py`** (code legacy non formaté par ruff). `src/ui/` est couvert.
 - **Bridge JS pipeline diagram** : injecter du JS persistant via `gr.Blocks(head=f"<script>{JS}</script>")`, **jamais** `gr.Blocks(js=...)` — le paramètre `js=` en Gradio 4.44 passe le code via `new Function()` et brise silencieusement les event handlers (aucun upload ne fonctionne).
 - **RGPD (audit 2026-12-08)** : dépôt, recherche et feedback refusés sans la case de consentement (UI **et** handlers). Le PDF est supprimé dans un `finally` après l'extraction ; `delete_cache=(3600, 3600)` en filet. Logs : jamais de `job_title`, de requête, ni de `str(exc)` d'une erreur httpx (URL avec clés API) → `describe_http_error`. Toute évolution d'un flux de données se reporte dans `src/ui/privacy_notice.py` et la section « Confidentialité » du README. Tests : données fictives uniquement (`example.com`).
+- **Ce qui part vers Claude** : `iter_feedback` envoie `pseudonymize_lines(get_section_lines(cv), cv)` — en-tête et contact retirés sauf la ligne de l'intitulé (segments sans ville ni nom), `pii.scrub` sur le reste. **Le vérificateur travaille sur ces mêmes lignes** (identifiants conservés) : ne jamais construire `CVEvidence` sur les lignes brutes dans le flux du feedback. `job_title` est nettoyé à sa création (`clean_job_title` dans `parse_normalized`) ; la cascade de localisation lit le titre brut. Vision reste désactivée (`VISION_LLM_ENABLED`, page 1 envoyée sans masquage ; avertissement au démarrage d'`app.py` si activée). Contrôle : `recette_feedback.py --dump-requests` écrit le contenu exact des requêtes.
 - Secrets : `.env` (jamais commité), `.env.example` reste vide. **Ne jamais afficher la valeur d'un secret** (`cut -d'=' -f1` pour vérifier la présence, jamais `cat`/`grep` sur les valeurs).
 - pydantic-settings mappe `nom_du_champ` ↔ `NOM_DU_CHAMP` (insensible à la casse, sans préfixe).
 - Réponses Claude forcées en français via `_SYSTEM_PROMPT` (`claude_feedback.py`).
@@ -211,7 +214,7 @@ Le LLM ne juge plus lui-même si une suggestion est fidèle au CV : un vérifica
 
 ## État actuel
 
-- **621 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`) ; vérificateur de reformulations couvert par `synth_ai_engineer_genai.pdf` (`generate_ai_engineer_cv.py`) ; feedback vérifié (4c) couvert par un faux client (`tests/test_claude_feedback.py`).
+- **687 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`) ; vérificateur de reformulations couvert par `synth_ai_engineer_genai.pdf` (`generate_ai_engineer_cv.py`) ; feedback vérifié (4c) couvert par un faux client (`tests/test_claude_feedback.py`).
 - **Benchmark sectoriel** : mesure la **justesse** (secteur détecté ∈ secteurs attendus de `corpus_labels.json`, `non_detecte` = faux), et non le seul taux de détection. Sur 25 CVs : secteur juste 64 % (16/25 ; 71 % EN, 55 % FR), précision parmi les CVs détectés 89 %. Objectif ≥ 80 % non atteint. `make benchmark-sectoriel` génère `tests/fixtures/benchmark_sectoriel.csv`.
 - **Déployé** : HF Spaces `voroman/ats-cv-scorer`, remote `hf`.
 - **Keep-alive HF** : `.github/workflows/keep-alive.yml` — ping de `/` toutes les 6h (le Space `cpu-basic` s'endort après 48h d'inactivité). `workflow_dispatch` pour un ping manuel. Seul workflow du repo — **il n'y a pas de CI GitHub** (tests/lint restent locaux via `make test` / `make lint`). GitHub désactive les workflows `schedule` sur les repos publics après 60 jours sans commit : si le Space s'endort, vérifier d'abord l'onglet Actions.
@@ -230,4 +233,7 @@ Le LLM ne juge plus lui-même si une suggestion est fidèle au CV : un vérifica
 | **Lot 4d** — tableau de couverture de l'offre | Les faits sur les mots-clés ne s'affichent qu'élément par élément (4c-bis). Un tableau calculé par le système (mot-clé de l'offre → pratiqué / formation / liste / profil / absent), affiché à l'utilisateur, donnerait la vue d'ensemble sans passer par Claude Le **choix des mots-clés** est le point dur : pas les 40, et pas des mots génériques comme « développement », dont la présence au mot près trompe sur la capacité (reconversion, recette 3 : « n'apparaît que dans le profil » alors que les projets montrent du développement) | Moyen — `keyword_evidence` existe ; rendu UI + sélection des mots-clés (spécifiques, pondérés) |
 | **Lot 4d** — mise en avant plutôt que réécriture | Le vérificateur ne laisse passer que réordonnancements et suppressions : gain faible (recette 4c relue). Suggérer de remonter ou de regrouper des lignes existantes (« place L60 en tête du projet ») serait plus utile et vérifiable par construction | Moyen — nouveau type d'élément, vérification = lignes existantes |
 | **Lot 4d** — réparation des citations des points forts | `STRENGTH_UNSUPPORTED` retire des points forts justes mais mal cités (7 feedbacks sur 14 avec un seul point fort en recette 2). Réparation déterministe : ajouter aux lignes citées celles du même poste ou projet qui contiennent le mot-clé | Faible à moyen — dans `_clean_report`, re-mesurer avec la recette |
+| Masquage avant Vision (RGPD) | Vision envoie la page 1 entière (nom, coordonnées, photo) sans masquage : désactivée et documentée en attendant. Rectangles blancs sur les zones e-mail / tél. / URL / nom (`pdfplumber`) et sur `page.images`, 150 dpi | Moyen — 1 j |
+| `cv.location` par NER faux sur certains CV | Sur `synth_ai_engineer_genai`, `location = "IA"` (spaCy), envoyé comme lieu à Adzuna / Jooble. La pseudonymisation ne s'y fie pas (ville d'en-tête ou confirmée par code postal seulement) | Faible — filtrer les sigles dans `_extract_location` |
+| Noms collés sur texte sans ponctuation | Corpus `hf_*` : « dianadawa » (nom collé, inconnu de `header.name`) reste dans une ligne d'expérience envoyée à Claude. Les PDF réels gardent casse et ponctuation | Faible — limite documentée dans l'encart |
 | France Travail absent de `/find-jobs` API | Orchestrateur API : Adzuna + Jooble seulement | Faible — ajouter `FranceTravailProvider` à `_orchestrator` dans `server.py` |

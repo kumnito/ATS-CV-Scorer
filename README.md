@@ -291,7 +291,7 @@ Réponse : `list[RankedJobMatch]` (job + scoring_result, triés par score décro
 
 - **Session Vision LLM** : max 3 appels par session Gradio.
 - **Session feedback Claude** : max 5 appels par session Gradio.
-- **`VISION_LLM_ENABLED`** : désactivé par défaut (niveau 3 cascade off).
+- **`VISION_LLM_ENABLED`** : désactivé par défaut (niveau 3 cascade off). À laisser désactivé sur le Space : voir « Confidentialité ».
 - **`CLAUDE_CALLS_LIMIT`** : quota global processus — une fois épuisé, le feedback IA est silencieusement désactivé sans casser l'extraction ni la recherche.
 
 ---
@@ -307,10 +307,21 @@ Le texte affiché aux utilisateurs avant le dépôt est dans `src/ui/privacy_not
 | Destinataire | Données | Déclencheur |
 |---|---|---|
 | Hugging Face (hébergeur) | PDF déposé, le temps de l'extraction ; analyse en mémoire (`gr.State`) | dépôt |
-| Anthropic, Claude Sonnet (États-Unis) | 6 000 premiers caractères du CV en lignes numérotées, **coordonnées comprises** (pseudonymisation prévue), offre (2 000 caractères), scores | clic sur « Analyser cette offre » (+ une régénération au plus) |
-| Anthropic, Claude Haiku (États-Unis) | `job_title` lu en tête du CV | dépôt, si le secteur n'est pas détecté |
+| Anthropic Ireland Limited, Claude Sonnet (traitement pouvant avoir lieu aux États-Unis) | 6 000 premiers caractères du CV en lignes numérotées, **coordonnées retirées avant l'envoi** (voir ci-dessous), `job_title` nettoyé, compétences par origine, offre (2 000 caractères) et ses mots-clés, scores, critères KO | clic sur « Analyser cette offre » (+ une régénération au plus) |
+| Anthropic Ireland Limited, Claude Haiku | `job_title` nettoyé | dépôt (donc après consentement), si le secteur n'est pas détecté |
 | Adzuna, Jooble | intitulé de poste (modifiable), code postal + ville ou région | recherche |
 | France Travail | intitulé de poste, numéro de département | recherche |
+
+**Ce qui part vers Claude (feedback).** `cv_evidence.pseudonymize_lines`, fonction pure appliquée dans `ClaudeFeedback.iter_feedback`, sur les lignes `section_lines` :
+
+- lignes `header` et `contact` **retirées**, sauf la ligne qui porte l'intitulé de poste, réduite à ses segments sans donnée personnelle (« Senior Backend Engineer - Lyon, France » → « Senior Backend Engineer ») ;
+- dans toutes les autres lignes, `src/core/pii.scrub` remplace e-mails, téléphones (9 à 15 chiffres, hors dates), URL, adresses (rue, code postal + ville, État US + ZIP) et le nom (`header.name`, s'il ressemble à un nom de personne) par `[E-MAIL]`, `[TÉL]`, `[URL]`, `[ADRESSE]`, `[NOM]` ; une ligne qui ne contenait que des coordonnées est retirée ;
+- les identifiants de ligne sont conservés : **le vérificateur travaille sur ces mêmes lignes**, une reformulation qui cite « [URL] » est ancrée, pas en `ANCHOR_MISMATCH` ;
+- `evidence` des critères KO passée au même filtre.
+
+Ce qui reste : le parcours (postes, entreprises, lieux et dates des postes, formations, compétences), base du conseil. **Limite connue** : sur un texte sans ponctuation ni casse (CV `hf_*` du corpus), un nom absent de `header.name` et collé à d'autres mots (« dianadawa ») n'est pas reconnu.
+
+**`job_title` nettoyé à sa création** (`pii.clean_job_title`, dans `NLPPipeline.parse_normalized`) : e-mails, URL, fragments collés (« tonyhirationcom »), jetons à chiffres, nom, et 2 ou 3 mots de tête hors vocabulaire métier suivis d'un mot métier (« tony almeida devops engineer » → « devops engineer »). Le titre nettoyé part vers Haiku, le prompt Sonnet, Adzuna, Jooble et France Travail, et s'affiche dans l'UI ; la cascade de localisation lit toujours le titre brut (code postal collé au titre).
 
 **Durées :**
 
@@ -319,7 +330,7 @@ Le texte affiché aux utilisateurs avant le dépôt est dans `src/ui/privacy_not
 - **Anthropic** : entrées et sorties de l'API supprimées sous 30 jours selon sa politique publiée (jusqu'à 2 ans pour un contenu signalé comme contraire à ses règles d'utilisation) ; cache de prompt de 5 minutes.
 - **Logs du Space** : ni texte du CV, ni `job_title`, ni requête, ni URL des fournisseurs (qui contient les clés Adzuna et Jooble) — longueurs, codes HTTP et types d'exception seulement (`describe_http_error`, `job_providers/base.py`).
 
-**Vision LLM désactivée.** `VISION_LLM_ENABLED` vaut `false` par défaut et ne doit pas être activée sur le Space : Vision envoie à Anthropic une image de la première page entière (coordonnées, photo éventuelle) sans masquage. Le masquage est reporté.
+**Vision LLM désactivée.** `VISION_LLM_ENABLED` vaut `false` par défaut et **ne doit pas être activée sur le Space** : Vision envoie à Anthropic une image PNG de la première page entière (nom, coordonnées, photo éventuelle) **sans masquage**. Le masquage (rectangles sur les zones de contact et les images) est reporté ; l'encart annonce Vision comme désactivée. Pour un CV scanné, l'extraction s'arrête à l'OCR Tesseract.
 
 **API REST** (`make dev`, locale, non déployée) : `/score` envoie le CV à Claude sans case de consentement ; elle n'est destinée qu'à un usage local.
 
@@ -371,7 +382,7 @@ cp .env.example .env
 # ANTHROPIC_API_KEY, ADZUNA_ID, ADZUNA_API_KEY
 # (optionnel) JOOBLE_API_KEY
 # (optionnel) FRANCE_TRAVAIL_CLIENT_ID, FRANCE_TRAVAIL_CLIENT_SECRET
-# (optionnel) VISION_LLM_ENABLED=true
+# (optionnel, local uniquement — jamais sur le Space, voir « Confidentialité ») VISION_LLM_ENABLED=true
 
 make install        # dépendances runtime
 make install-dev    # + pytest, fpdf2, reportlab (tests + benchmark)

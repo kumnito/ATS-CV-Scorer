@@ -99,6 +99,11 @@ def _default_active_providers() -> list[str]:
 
 logger.info("budget_guard | quota Claude global restant : %d/%d",
             budget_guard.get_remaining(), budget_guard.limit)
+if settings.vision_llm_enabled:
+    # The privacy notice states Vision is disabled: the first page would be
+    # sent to Anthropic unmasked. Local use only.
+    logger.warning("VISION_LLM_ENABLED is on: the privacy notice says Vision is disabled "
+                   "(first page sent unmasked). Do not enable it on the Space.")
 
 MAX_JOB_RESULTS = 10
 

@@ -17,7 +17,8 @@ si vous le demandez, à rédiger un conseil personnalisé par IA.
 
 - **Le fichier PDF est supprimé** dès que son texte est extrait. L'analyse reste \
 en mémoire le temps de votre session : rien n'est enregistré en base de données.
-- **Anthropic (États-Unis)** reçoit le texte de votre CV, **coordonnées comprises**, \
+- **Anthropic** (Anthropic Ireland Limited, traitement pouvant avoir lieu aux \
+États-Unis) reçoit le texte de votre CV, **coordonnées retirées avant l'envoi**, \
 seulement quand vous cliquez sur « Analyser cette offre ». Il reçoit aussi \
 l'intitulé de poste lu sur votre CV au dépôt, si le métier n'est pas reconnu. \
 Selon sa politique publiée, Anthropic supprime ces données sous 30 jours.
@@ -30,7 +31,7 @@ de vos droits ci-dessous.
 """
 
 PRIVACY_DETAILS_MD = f"""\
-**Responsable du traitement :** [À VALIDER : nom ou pseudonyme, adresse de contact]
+**Responsable du traitement :** Kumnito PEN — contact : [À VALIDER : adresse e-mail dédiée]
 
 **Finalité :** évaluer la lisibilité de votre CV par les logiciels de recrutement \
 (ATS), détecter votre secteur, rechercher des offres d'emploi correspondantes et, \
@@ -47,19 +48,31 @@ de poste et la région que vous saisissez.
 | Destinataire | Ce qu'il reçoit | Quand |
 |---|---|---|
 | **Hugging Face** (hébergeur de l'application, États-Unis) | le fichier PDF, le temps de l'extraction ; l'analyse, en mémoire | au dépôt, pendant la session |
-| **Anthropic** (modèle Claude, États-Unis) | les 6 000 premiers caractères du texte de votre CV, **coordonnées comprises**, le texte de l'offre (2 000 caractères) et les scores calculés | à chaque clic sur « Analyser cette offre » |
-| **Anthropic** (modèle Claude, États-Unis) | l'intitulé de poste lu en tête de votre CV, pour adapter les critères d'évaluation | au dépôt, seulement si le métier n'est pas reconnu |
+| **Anthropic Ireland Limited** (modèle Claude ; traitement pouvant avoir lieu aux États-Unis) | le texte de votre CV, **coordonnées retirées avant l'envoi** (détail ci-dessous), l'intitulé de poste, les compétences repérées, le texte de l'offre (2 000 caractères), ses mots-clés et les scores calculés | à chaque clic sur « Analyser cette offre » (une seconde demande au plus, si une suggestion doit être corrigée) |
+| **Anthropic Ireland Limited** (modèle Claude ; traitement pouvant avoir lieu aux États-Unis) | l'intitulé de poste lu sur votre CV, sans nom, chiffres, e-mail ni adresse web, pour adapter les critères d'évaluation | au dépôt, seulement si le métier n'est pas reconnu |
 | **Adzuna** (Royaume-Uni) | l'intitulé de poste (modifiable avant la recherche) et la localisation : code postal et ville du CV, ou région choisie | à chaque recherche, si la source est active |
 | **Jooble** [À VALIDER : pays d'établissement] | l'intitulé de poste et la même localisation | à chaque recherche, si la source est active |
 | **France Travail** (France) | l'intitulé de poste et le numéro de département | à chaque recherche, si la source est active |
 
-La lecture des CV scannés par image (envoi d'une image de la première page à \
-Anthropic) est **désactivée** sur ce service.
+**Ce que le texte envoyé à Anthropic contient :** les 6 000 premiers caractères de \
+votre CV, ligne par ligne, sans l'en-tête : votre nom, vos coordonnées et la ville \
+indiquée en en-tête ne sont pas envoyés ; seul votre intitulé de poste est gardé. Dans les autres lignes, \
+e-mails, numéros de téléphone, adresses web, adresses postales et votre nom sont \
+remplacés par [E-MAIL], [TÉL], [URL], [ADRESSE] et [NOM]. Votre parcours reste \
+(postes, entreprises, lieux et dates, formations, compétences) : c'est ce sur quoi \
+porte le conseil. Ce masquage est automatique : une coordonnée écrite sous une forme \
+inhabituelle (par exemple collée à d'autres mots, sans ponctuation) peut lui échapper.
 
-**Transferts hors de l'Union européenne :** Anthropic et Hugging Face sont établis \
-aux États-Unis ; le Royaume-Uni (Adzuna) bénéficie d'une décision d'adéquation de \
-la Commission européenne. [À VALIDER : mécanisme de transfert vers les États-Unis \
-(Data Privacy Framework ou clauses contractuelles types)]
+La lecture des CV scannés par image (envoi d'une image de la première page à \
+Anthropic, sans masquage) est **désactivée** sur ce service.
+
+**Transferts hors de l'Union européenne :**
+
+- **Anthropic :** clauses contractuelles types de la Commission européenne, intégrées \
+au contrat de sous-traitance (DPA) d'Anthropic.
+- **Hugging Face** (États-Unis) : [À VALIDER : contrat de sous-traitance et mécanisme \
+de transfert pour l'offre gratuite]
+- **Adzuna** (Royaume-Uni) : décision d'adéquation de la Commission européenne.
 
 **Durées de conservation :**
 
@@ -76,8 +89,8 @@ d'utilisation (conservé jusqu'à 2 ans). Elles ne servent pas à entraîner ses
 
 **Vos droits :** accès, rectification, effacement, limitation, opposition, et retrait \
 du consentement à tout moment (décocher la case efface l'analyse en cours). Pour les \
-exercer : [À VALIDER : contact]. Vous pouvez adresser une réclamation à la CNIL \
-(www.cnil.fr).
+exercer : [À VALIDER : adresse e-mail dédiée]. Vous pouvez adresser une réclamation \
+à la CNIL ([https://www.cnil.fr](https://www.cnil.fr)).
 
 Ne déposez pas le CV d'une autre personne sans son accord.
 
@@ -86,8 +99,8 @@ Ne déposez pas le CV d'une autre personne sans son accord.
 
 CONSENT_LABEL = (
     "J'ai lu ces informations et j'accepte que mon CV soit analysé, et que les données "
-    "décrites soient transmises à Anthropic (États-Unis), Hugging Face, Adzuna, Jooble "
-    "et France Travail."
+    "décrites soient transmises à Anthropic Ireland Limited (traitement pouvant avoir lieu "
+    "aux États-Unis), Hugging Face, Adzuna, Jooble et France Travail."
 )
 
 CONSENT_REQUIRED_MD = (

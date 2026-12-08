@@ -54,8 +54,8 @@ PDF
 ┌─────────────────────────────────────────────────────────────┐
 │  NLPPipeline                                                │
 │    → job_title   (regex JOB_TITLE_KEYWORDS, 58 keywords)    │
-│    → location    (postal code regex → filtered NER fallback) │
-│    → postal_code (enables precise Adzuna geocoding)         │
+│    → location    (validated: official commune list, geo.py) │
+│    → postal_code · department · insee_code                  │
 │    → skills_flat (regex ALL_SKILLS_RE on raw_text)          │
 │    → sector      (SECTOR_KEYWORDS scan on experience text)  │
 └─────────────────────────┬───────────────────────────────────┘
@@ -170,9 +170,10 @@ Cascade de confiance (confidence = `min(1.0, word_count / 450)`) :
 **2. NLP — NLPPipeline**
 
 - `job_title` : regex `JOB_TITLE_KEYWORDS` (58 mots-clés FR/EN, 56 distincts) sur les premières lignes du header. Des métiers courants (infirmier, comptable, cuisinier, maçon…) n'y figurent pas : `job_title` reste vide et le secteur n'est pas détecté (dette, voir `CLAUDE.md`).
-- `location` : cascade `POSTAL_FIRST_RE` (code-avant-ville, ex. `59170 Croix`) → `POSTAL_CODE_CITY_RE` (ville-avant, ex. `Croix, 59170`) → NER filtré (`LOCATION_BLOCKLIST` + `STREET_TOKENS`). Même priorité dans `CVTransformer`. Évite les faux positifs sur les noms de rues (ex. `Jean Jaurès`).
+- `location` : **validée** contre la liste officielle des communes (`src/core/geo.py`, `src/core/data/communes_fr.tsv`, geo.api.gouv.fr, Licence Ouverte 2.0, `make update-communes`). Sources par fiabilité décroissante : champ localisation de l'en-tête, lignes d'en-tête, titre brut, texte entier (code postal + ville, puis `Croix (59)`, puis `Lille, France`), enfin candidats NER, gardés seulement si une seule commune porte ce nom. Une valeur qui reprend un mot du nom d'en-tête est rejetée. En cas de doute (`Croix` seul existe dans le Nord et le Territoire de Belfort), pas de localisation. Champs : `location` (nom officiel), `postal_code`, `department`, `insee_code`.
+- `target_title` : intitulé visé, lu dans l'en-tête, à défaut le poste occupé aujourd'hui (période « Aujourd'hui », « présent »…) ; jamais un ancien poste. Les requêtes d'offres en partent. `job_title` garde le dernier poste en repli pour la détection sectorielle.
 - `skills_flat` : regex pré-compilée `ALL_SKILLS_RE` sur `raw_text` (union des lexiques catégorisés ML / MLOps / Cloud / Data / Langages / Commerce / Autres).
-- `sector` : scan `SECTOR_KEYWORDS` sur le texte des expériences (titre + company + bullets).
+- `sector` : scan `SECTOR_KEYWORDS` sur le texte des expériences (titre + company + bullets). N'entre plus dans les requêtes d'offres : il vient des anciens postes (« AI Engineer transport »).
 
 **3. Détection sectorielle — SectorDetector**
 
@@ -210,8 +211,9 @@ Réutilise le CV déjà parsé. Pas de re-traitement PDF.
 | **France Travail** | Pôle Emploi officiel | OAuth2 client credentials (`FRANCE_TRAVAIL_CLIENT_ID` / `_SECRET`) |
 
 - Disponibilité vérifiée en parallèle (`ThreadPoolExecutor`) au chargement de l'onglet.
-- 3 variantes de requête par source : titre de base + synonyme (`JOB_TITLE_SYNONYMS`) + titre × secteur.
-- Géocodage : `"59170 Croix"` (code postal + ville) → Adzuna précis. Région manuelle prioritaire sur la localisation CV.
+- 1 ou 2 requêtes : `target_title` + un synonyme (`JOB_TITLE_SYNONYMS`) ; à défaut d'intitulé, les 3 premières compétences.
+- `RESULTS_PER_QUERY = 30` offres demandées par source et par requête (plafonds : Adzuna 50 par page, France Travail 150 par plage). Mesure : `benchmarks/measure_pagination.py` (au-delà de 30, la moyenne du top 10 ne progresse plus).
+- Localisation (`SearchLocation`, `job_providers/base.py`) : seule une localisation validée part. Adzuna et Jooble reçoivent `"59170 Croix"` (rayon 30 km), un département seul (`"Nord"`) ou la région ; France Travail le code INSEE de la commune (`commune` + `distance=30`), sinon `departement`, sinon `region`. Sans localisation validée : toute la France. Région manuelle prioritaire. France Travail : 204 = aucun résultat.
 - Déduplication par URL, seuil qualité `_MIN_SCORE_THRESHOLD = 28.5` (calibré, voir section 6), signal `few_results` si < 3 offres.
 
 **6. Score de compatibilité CV / offre — SemanticScorer**
@@ -309,9 +311,9 @@ Le texte affiché aux utilisateurs avant le dépôt est dans `src/ui/privacy_not
 | Hugging Face (hébergeur, établi aux États-Unis) | PDF déposé, traité le temps de l'extraction puis supprimé ; analyse en mémoire (`gr.State`) | dépôt |
 | Anthropic Ireland Limited, Claude Sonnet (traitement pouvant avoir lieu aux États-Unis) | 6 000 premiers caractères du CV en lignes numérotées, **coordonnées retirées avant l'envoi** (voir ci-dessous), `job_title` nettoyé, compétences par origine, offre (2 000 caractères) et ses mots-clés, scores, critères KO | clic sur « Analyser cette offre » (+ une régénération au plus) |
 | Anthropic Ireland Limited, Claude Haiku | `job_title` nettoyé | dépôt (donc après consentement), si le secteur n'est pas détecté |
-| Adzuna | intitulé de poste (modifiable), code postal + ville ou région | recherche |
-| Jooble (siège en Ukraine) | intitulé de poste (modifiable), code postal + ville ou région | recherche, **seulement si l'utilisateur coche la source** (désactivée par défaut) |
-| France Travail | intitulé de poste, numéro de département | recherche |
+| Adzuna | `target_title` (modifiable), code postal + commune validés (30 km), ou département, ou région ; rien si non reconnue | recherche |
+| Jooble (siège en Ukraine) | idem Adzuna | recherche, **seulement si l'utilisateur coche la source** (désactivée par défaut) |
+| France Travail | `target_title`, code INSEE de la commune (30 km), ou département, ou code région ; rien si non reconnue | recherche |
 
 **Transferts hors de l'Union européenne** (article 13.1.f, tous mentionnés dans l'encart) :
 
@@ -338,7 +340,7 @@ Ce qui reste : le parcours (postes, entreprises, lieux et dates des postes, form
 - **PDF** : supprimé juste après l'extraction (`transform_then_delete`, `src/ui/upload_cleanup.py`, dans un `finally` : même si l'extraction échoue). Filet : `gr.Blocks(delete_cache=(3600, 3600))` efface toutes les heures les fichiers temporaires de plus d'une heure, donc aucun fichier ne reste plus de deux heures.
 - **Analyse** : `gr.State`, en mémoire du processus ; Gradio 4.44 l'efface une heure après la fermeture de l'onglet. Pas de base de données.
 - **Anthropic** : entrées et sorties de l'API supprimées sous 30 jours selon sa politique publiée (jusqu'à 2 ans pour un contenu signalé comme contraire à ses règles d'utilisation) ; cache de prompt de 5 minutes.
-- **Logs du Space** : ni texte du CV, ni `job_title`, ni requête, ni URL des fournisseurs (qui contient les clés Adzuna et Jooble) — longueurs, codes HTTP et types d'exception seulement (`describe_http_error`, `job_providers/base.py`).
+- **Logs du Space** : ni texte du CV, ni `job_title`, ni localisation, ni requête, ni URL des fournisseurs (qui contient les clés Adzuna et Jooble) — longueurs, codes HTTP et types d'exception seulement (`describe_http_error`, `job_providers/base.py`). Les loggers `httpx`, `httpx2`, `httpcore`, `httpcore2` et `urllib3` sont au niveau WARNING (`src/core/logging_setup.py`, appelé par `app.py` et `server.py`) : à INFO, httpx écrit chaque URL de requête (recette du 2026-12-08). Test : `tests/test_logging_setup.py`.
 
 **Vision LLM désactivée.** `VISION_LLM_ENABLED` vaut `false` par défaut et **ne doit pas être activée sur le Space** : Vision envoie à Anthropic une image PNG de la première page entière (nom, coordonnées, photo éventuelle) **sans masquage**. Le masquage (rectangles sur les zones de contact et les images) est reporté ; l'encart annonce Vision comme désactivée. Pour un CV scanné, l'extraction s'arrête à l'OCR Tesseract.
 

@@ -21,8 +21,9 @@ en mémoire le temps de votre session : rien n'est enregistré en base de donné
 seulement quand vous cliquez sur « Analyser cette offre ». Il reçoit aussi \
 l'intitulé de poste lu sur votre CV au dépôt, si le métier n'est pas reconnu. \
 Selon sa politique publiée, Anthropic supprime ces données sous 30 jours.
-- **Adzuna et France Travail** reçoivent l'intitulé de poste et votre \
-localisation quand vous lancez une recherche d'offres. **Jooble** (siège en \
+- **Adzuna et France Travail** reçoivent l'intitulé de poste visé et votre \
+localisation (commune, département ou région ; aucune si celle du CV n'est pas \
+reconnue) quand vous lancez une recherche d'offres. **Jooble** (siège en \
 Ukraine) les reçoit aussi, seulement si vous activez cette source : elle est \
 désactivée par défaut.
 
@@ -52,9 +53,17 @@ de poste et la région que vous saisissez.
 | **Hugging Face** : hébergeur de l'application, établi aux États-Unis ; le fichier PDF y est traité le temps de l'extraction puis supprimé | le fichier PDF ; l'analyse, en mémoire | au dépôt, pendant la session |
 | **Anthropic Ireland Limited** (modèle Claude ; traitement pouvant avoir lieu aux États-Unis) | le texte de votre CV, **coordonnées retirées avant l'envoi** (détail ci-dessous), l'intitulé de poste, les compétences repérées, le texte de l'offre (2 000 caractères), ses mots-clés et les scores calculés | à chaque clic sur « Analyser cette offre » (une seconde demande au plus, si une suggestion doit être corrigée) |
 | **Anthropic Ireland Limited** (modèle Claude ; traitement pouvant avoir lieu aux États-Unis) | l'intitulé de poste lu sur votre CV, sans nom, chiffres, e-mail ni adresse web, pour adapter les critères d'évaluation | au dépôt, seulement si le métier n'est pas reconnu |
-| **Adzuna** (Royaume-Uni) | l'intitulé de poste (modifiable avant la recherche) et la localisation : code postal et ville du CV, ou région choisie | à chaque recherche, si la source est active |
+| **Adzuna** (Royaume-Uni) | l'intitulé de poste visé (modifiable avant la recherche) et la localisation : code postal et commune du CV (rayon de 30 km), ou son département seul, ou la région choisie | à chaque recherche, si la source est active |
 | **Jooble** (siège en Ukraine) | l'intitulé de poste et la même localisation | à chaque recherche, **seulement si vous activez cette source** |
-| **France Travail** (France) | l'intitulé de poste et le numéro de département | à chaque recherche, si la source est active |
+| **France Travail** (France) | l'intitulé de poste et le code officiel (INSEE) de la commune du CV avec un rayon de 30 km, ou son numéro de département, ou le code de la région choisie | à chaque recherche, si la source est active |
+
+**Intitulé et localisation envoyés pour la recherche :** l'intitulé est celui \
+que vous visez, lu dans l'en-tête de votre CV (à défaut, votre poste actuel), \
+jamais un ancien poste ; vous pouvez le modifier avant la recherche. La \
+localisation n'est envoyée que si elle est reconnue dans la liste officielle \
+des communes françaises (code postal, numéro de département ou commune) et ne \
+ressemble pas à votre nom ; sinon la recherche porte sur toute la France. La \
+région que vous choisissez remplace toujours la localisation du CV.
 
 **Jooble est désactivée par défaut :** elle ne reçoit rien tant que vous ne la \
 cochez pas dans « Sources actives » (onglet « Recherche d'offres »).
@@ -89,7 +98,7 @@ temporaire restant est effacé automatiquement au plus tard deux heures après l
 - **Analyse de votre CV** (texte extrait, scores, offres trouvées) : en mémoire \
 uniquement, effacée une heure au plus après la fermeture de la page.
 - **Journaux techniques :** ni le texte de votre CV, ni votre intitulé de poste, ni \
-vos requêtes de recherche n'y sont écrits.
+votre localisation, ni vos requêtes de recherche n'y sont écrits.
 - **Anthropic :** selon sa politique publiée, les entrées et sorties de son API sont \
 supprimées sous 30 jours, sauf contenu signalé comme contraire à ses règles \
 d'utilisation (conservé jusqu'à 2 ans). Elles ne servent pas à entraîner ses modèles.

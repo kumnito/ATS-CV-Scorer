@@ -1,5 +1,5 @@
 pytest==8.3.4
-pytest-cov
+pytest-cov==7.1.0
 ruff==0.15.16
 fpdf2==2.8.7
 reportlab==4.5.1

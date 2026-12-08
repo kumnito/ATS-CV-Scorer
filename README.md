@@ -313,6 +313,13 @@ Le texte affiché aux utilisateurs avant le dépôt est dans `src/ui/privacy_not
 | Jooble (siège en Ukraine) | intitulé de poste (modifiable), code postal + ville ou région | recherche, **seulement si l'utilisateur coche la source** (désactivée par défaut) |
 | France Travail | intitulé de poste, numéro de département | recherche |
 
+**Transferts hors de l'Union européenne** (article 13.1.f, tous mentionnés dans l'encart) :
+
+- **Anthropic** : clauses contractuelles types de la Commission européenne, intégrées au contrat de sous-traitance (DPA) d'Anthropic.
+- **Adzuna** (Royaume-Uni) : décision d'adéquation de la Commission européenne.
+- **Hugging Face** (États-Unis) : hébergeur de l'application ; aucune garantie contractuelle spécifique n'est conclue à ce jour (offre gratuite). Le fichier PDF n'y reste que le temps de l'extraction.
+- **Jooble** (Ukraine) : pas de décision d'adéquation de la Commission européenne ; aucun transfert tant que l'utilisateur n'active pas cette source.
+
 **Jooble désactivée par défaut.** `job_providers/defaults.default_active_providers` : la case Jooble de « Sources actives » est décochée, et `/find-jobs` ne l'interroge pas, sauf si `JOOBLE_ENABLED_BY_DEFAULT=true`. L'encart l'annonce : ne pas l'activer par défaut sur le Space sans mettre l'encart à jour.
 
 **Ce qui part vers Claude (feedback).** `cv_evidence.pseudonymize_lines`, fonction pure appliquée dans `ClaudeFeedback.iter_feedback`, sur les lignes `section_lines` :

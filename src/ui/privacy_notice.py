@@ -76,6 +76,11 @@ Anthropic, sans masquage) est **désactivée** sur ce service.
 - **Anthropic :** clauses contractuelles types de la Commission européenne, intégrées \
 au contrat de sous-traitance (DPA) d'Anthropic.
 - **Adzuna** (Royaume-Uni) : décision d'adéquation de la Commission européenne.
+- **Hugging Face** (États-Unis) : hébergeur de l'application ; aucune garantie \
+contractuelle spécifique n'est conclue à ce jour (offre gratuite). Le fichier PDF \
+n'y reste que le temps de l'extraction.
+- **Jooble** (Ukraine) : pas de décision d'adéquation de la Commission européenne ; \
+aucun transfert tant que vous n'activez pas cette source.
 
 **Durées de conservation :**
 

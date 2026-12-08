@@ -40,14 +40,24 @@ def test_notice_states_jooble_is_opt_in():
     assert "Jooble si j'active cette source" in CONSENT_LABEL
 
 
-def test_notice_hugging_face_without_transfer_mechanism():
+def _transfers_section() -> str:
+    transfers = PRIVACY_DETAILS_MD.split("**Transferts hors de l'Union européenne :**")[1]
+    return transfers.split("**Durées de conservation :**")[0]
+
+
+def test_notice_lists_every_transfer_outside_the_eu():
+    # Article 13.1.f : tous les transferts, avec ou sans garantie.
     assert (
         "hébergeur de l'application, établi aux États-Unis ; le fichier PDF y est traité "
         "le temps de l'extraction puis supprimé"
     ) in PRIVACY_DETAILS_MD
-    transfers = PRIVACY_DETAILS_MD.split("**Transferts hors de l'Union européenne :**")[1]
-    transfers = transfers.split("**Durées de conservation :**")[0]
-    assert "Hugging Face" not in transfers
+    transfers = " ".join(_transfers_section().split())
+    for recipient in ("**Anthropic :**", "**Adzuna** (Royaume-Uni)",
+                      "**Hugging Face** (États-Unis)", "**Jooble** (Ukraine)"):
+        assert recipient in transfers
+    assert "aucune garantie contractuelle spécifique n'est conclue à ce jour" in transfers
+    assert "pas de décision d'adéquation" in transfers
+    assert "aucun transfert tant que vous n'activez pas cette source" in transfers
 
 
 def test_notice_matches_the_pseudonymised_flow():

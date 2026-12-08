@@ -43,7 +43,7 @@ URL_RE = re.compile(
 _TECH_DOMAINS = frozenset({"socket.io", "node.io", "chart.io", "plotly.io"})
 
 # Groups of digits joined by a single separator ("06 12 34 56 78",
-# "06 00 00 00 00", "+33 (0)6 …", "1 333 555 7777"), then judged on the digit
+# "06.00.00.00.00", "+33 (0)6 …", "1 333 555 0000"), then judged on the digit
 # count (9 to 15). A date range ("Lyon 1 2020 - 2022") has a spaced dash, so
 # it is never one candidate; glued dates ("012016052018") are kept.
 _PHONE_CANDIDATE_RE = re.compile(r"(?<![\w/.,])\+?\(?\d+\)?\d*(?:[ .\-]\(?\d+\)?\d*){0,7}(?![\w/%])")

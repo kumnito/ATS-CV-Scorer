@@ -201,6 +201,7 @@ class FeedbackReport(BaseModel):
 | `SELF_CERTIFICATION` | Tournure d'auto-qualification repérée sur le texte sans accents : « reformulation / suggestion / version… fidèle / vérifiée / exacte », « fidèle au CV », « sans / zéro / aucune invention », « n'invente rien », « rien n'est inventé », « sans (rien / jamais) (y) inventer » (4c), « conforme au CV », « 100 % fidèle », faithful, no fabrication, without inventing, without making anything up, nothing invented. Volontairement limité à des tournures explicites : « inventaire », « programme de fidélité », « vérifié les livraisons » et « inventer de nouveaux formats » sont du vocabulaire de CV. | les trois |
 | `QUOTED_REWRITE` | Texte libre (constat, action) : un passage entre « », “ ” ou " " d'au moins 4 mots qui contient un mot-clé absent ou un mot absent du CV. | `verify_free_text` |
 | `STRENGTH_UNSUPPORTED` | Un mot-clé de l'offre présent dans le CV et cité dans un point fort ne figure pas dans les lignes que ce point fort cite. | `verify_strength` |
+| `KEYWORD_DROPPED` (4c-bis) | Un mot-clé de l'offre présent dans « avant » (tous ses mots, par leurs clés) manque dans « après ». | `verify_rewrite` |
 
 Si `S` = liste, formation ou autre, seules s'appliquent `JD_KEYWORD_ABSENT`, `NEW_TERM`, `NEW_NUMBER` et `SELF_CERTIFICATION` : lister un outil de formation dans les compétences est légitime.
 
@@ -217,7 +218,7 @@ Si `S` = liste, formation ou autre, seules s'appliquent `JD_KEYWORD_ABSENT`, `NE
 1. **Premier appel** : `messages.parse(output_format=FeedbackReport)`. Un JSON invalide compte comme une violation.
 2. **Vérification** de chaque élément : points forts avec `verify_strength`, reformulations avec `verify_rewrite`, constats et actions avec `verify_free_text`.
 3. **Régénération unique**, si une **suggestion** (point à améliorer, conseil prioritaire) a une violation autre que l'auto-certification et si `budget_guard.check_and_increment()` le permet. Un point fort en violation est retiré sans régénération (ce n'est pas une suggestion) ; si la régénération a lieu pour une autre raison, ses violations sont tout de même envoyées. C'est un **second tour de conversation** : `[user (prompt), assistant (JSON du premier rapport), user (violations par élément)]`. Le message liste, pour chaque élément, `Violation.describe()` (code + mots en cause) et la consigne : corriger avec les mots du CV ou passer l'élément en `hors_cv`. On rappelle `messages.parse` avec le même schéma.
-4. **Seconde vérification.** Les éléments encore en violation sont **supprimés**. L'auto-certification est retirée par `strip_self_certification`, sans régénération. Si le JSON est encore invalide, on lève `ClaudeServiceError` ; on ne revient jamais à un texte libre, qui ne serait pas vérifié. Si le conseil prioritaire est supprimé, la première reformulation vérifiée prend sa place ; sinon, on affiche « aucun conseil vérifiable ». Le pied de page ne compte que les suggestions retirées ; les points forts retirés sont comptés à part. **Limite de 250 mots** : seul le texte écrit par Claude compte (points forts, constats, actions, « après »), pas le texte « avant » cité du CV. Au-delà, on retire d'abord les éléments `structure`, puis `hors_cv`, puis les reformulations (une reformulation vérifiée reste toujours), puis les points forts au-delà de deux. Le même ordre ramène les points à améliorer à 4.
+4. **Seconde vérification.** Les éléments encore en violation sont **supprimés**. L'auto-certification est retirée par `strip_self_certification`, sans régénération. Si le JSON est encore invalide, on lève `ClaudeServiceError` ; on ne revient jamais à un texte libre, qui ne serait pas vérifié. Si le conseil prioritaire est supprimé, la première reformulation vérifiée prend sa place ; sinon, on affiche « aucun conseil vérifiable ». Le pied de page ne compte que les suggestions retirées ; les points forts retirés sont comptés à part. **Limite de 250 mots** : seul le texte écrit par Claude compte (points forts, constats, actions, « après »), pas le texte « avant » cité du CV. Au-delà, on coupe dans l'ordre fixé en 4c-bis (section 14) et on l'annonce (« N éléments non affichés (limite de longueur) »).
 5. **Log**, une ligne par feedback : `claude_feedback | verify first=%d final=%d dropped=%d regen=%s … strengths_dropped=%d … cache_write=%d cache_read=%d`. **Seulement des codes et des comptes, aucun mot du CV** : les logs du Space ne doivent pas contenir de données personnelles.
 
 En cas d'erreur API sur la régénération, `budget_guard.release()` est appelé comme pour le premier appel, et **le premier rapport est gardé** (vérifié, éléments fautifs retirés) : un feedback déjà payé n'est pas perdu. Si le premier JSON est invalide, la régénération renvoie la même requête (il n'y a pas de JSON à montrer). Un JSON invalide au second tour seulement : le premier rapport est utilisé.
@@ -267,7 +268,7 @@ Validés ensuite :
 | 4a | `section_lines`, titres sans accents, colonnes, lignes Vision, `text_norm.fold` | `49bebf6` | livré, déployé |
 | 4b | `cv_evidence` (index, `KeywordEvidence`), `rewrite_verifier`, fixture synthétique, critères de recette dans CLAUDE.md | `a199e44` | livré, déployé |
 | SDK | `anthropic==2.17.0`, `httpx2==2.18.1`, `httpcore2==2.18.1`, `jiter==0.19.0` ; tests sur `httpx2` | `8cea6ce` | livré, déployé |
-| 4c | Sortie structurée, régénération, rendu, repère UI, logs, lignes « prévues » ; ajustements 1 à 8 de la recette | commits locaux (non poussés) | **implémenté ; recette 1 KO, recette 2 OK sur les 4 critères (section 13) ; non déployé** |
+| 4c | Sortie structurée, régénération, rendu, repère UI, logs, lignes « prévues » ; ajustements 1 à 8 de la recette | commits locaux (non poussés) | **implémenté ; recette 1 KO, recette 2 OK sur les 4 critères (section 13) ; refusé à la relecture → 4c-bis (section 14), recette 3 OK ; non déployé** |
 
 - **Déploiement** : Space `voroman/ats-cv-scorer` au commit `8866e8d`, procédure hf-deploy (contenu identique à `main` `8cea6ce`). Reconstruction complète de l'image (`requirements.txt` modifié), puis **RUNNING** sans erreur environ 5 min 40 après le push, et `GET /` → 200. Aucun changement visible.
 - **Tests** : 506 verts, `make lint` vert.
@@ -480,4 +481,64 @@ Un seul passage par cas : les écarts d'un cas à l'autre (le LLM ne répond pas
 2. **Un rapport régénéré ignore la limite de mots** : `synth_reconversion_fr`, ~420 mots écrits par Claude pour 200 demandés ; 4 éléments coupés, dont une reformulation vérifiée (la seconde est restée, comme prévu). Piste : rappeler la limite dans la demande de régénération.
 3. **Latence** : 16,9 s sans régénération (14,1 s avant), sortie plus longue (817 tokens contre 720, avec les nouvelles consignes) ; 41,5 s au pire avec régénération.
 
-Les quatre critères d'acceptation sont atteints. **4c n'est pas déployé** : décision à prendre après lecture de ce rapport.
+Les quatre critères d'acceptation sont atteints. Relecture des feedbacks : **4c ne part pas en production en l'état** (contenus trompeurs à côté du repère « Vérifié ») → lot 4c-bis, section 14.
+
+## 14. Lot 4c-bis : les faits viennent du système (2026-12-08)
+
+La relecture de trois feedbacks de la recette 2 a montré des contenus trompeurs affichés à côté du repère « Vérifié » : une action hors CV affirmait que « LLM » n'était qu'en liste de compétences alors que quatre lignes de projet le citent ; une reformulation retirait « Application IA générative », mot-clé de l'offre ; la même reformulation apparaissait deux fois ; la coupe par longueur vidait la section 2 sous le message « Aucun point à améliorer vérifiable » ; des artefacts d'extraction (`(cid:127)`, « fi » pour « → ») s'affichaient dans « Avant ». Principe retenu, celui du reste du projet : **les faits viennent du système, les conseils du LLM.**
+
+### Ce qui change
+
+1. **Constats factuels rédigés par le code.** `ImprovementItem.mots_cles` et `PriorityAdvice.mots_cles` (schéma imposé à Claude) : les mots-clés de l'offre concernés, recopiés du tableau. Le code écrit, à partir de `KeywordEvidence` (`keyword_facts`), où chacun figure : « « LLM » : présent en projet et dans le profil », « « RAG » : seulement en liste de compétences et dans le profil », « « agents » : absent du CV », « … : seulement sur une ligne prévue, non réalisée ». Pour un élément `hors_cv`, le constat de Claude n'est **ni vérifié ni affiché** : l'élément s'affiche « faits → action ». Pour une reformulation et le conseil, les faits s'ajoutent sous le constat (« _Mots-clés de l'offre : …_ »). Ils sont stockés dans `VerifiedImprovement.faits` / `VerifiedPriorityAdvice.faits`, qui n'existent pas dans le schéma envoyé à Claude. Filet : `strip_presence_claims` retire, sans régénération, toute phrase de Claude (constat, action) qui nomme un mot-clé de l'offre avec une marque d'absence ou de restriction (« absent », « n'apparaît », « seulement en », « qu'en liste », « jamais rattaché », « nulle part »…). Tournures explicites seulement : « sans les ancrer aux projets » passe.
+2. **`KEYWORD_DROPPED`** (`verify_rewrite`) : un « après » ne peut pas retirer un mot-clé de l'offre présent dans son « avant ». Consigne ajoutée au prompt. Test : « AI Engineer — IA générative » → « AI Engineer » est bloqué ; l'ordre inversé passe.
+3. **Doublons** : une reformulation de la section 2 identique à celle du conseil prioritaire (même texte « après », ou mêmes lignes et mêmes mots) est retirée de la section 2.
+4. **Coupe par longueur** : ordre de conservation conseil prioritaire > premier point fort > actions hors CV > reformulations vérifiées > points forts suivants > structure (`_next_cut`). Le conseil n'est jamais coupé. « N éléments non affichés (limite de longueur) » s'affiche, dans la section 2 si elle est vide, sinon en pied de page ; « Aucun point à améliorer vérifiable » ne s'affiche que si le vérificateur a retiré des suggestions. La demande de régénération rappelle la limite de 200 mots. Le plafond de 4 points à améliorer coupe dans l'ordre structure, reformulations, hors CV.
+5. **Artefacts d'extraction**, corrigés à l'extraction (`src/core/pdf_glyphs.py`, `_repair_page_chars`) : les polices standard non incorporées Symbol et ZapfDingbats sont redécodées avec leur encodage intégré (« ﬁ » → « → », `(cid:222)` → « ⇒ », « 3 » → « ✓ »…), et les codes WinAnsi inutilisés (`(cid:127)`) deviennent « • », comme le prévoit la spécification PDF (annexe D). Tables générées une fois depuis `reportlab.pdfbase.rl_codecs` (ReportLab reste une dépendance de développement). Le score en profite : les puces de cv_v6 sont de nouveau reconnues comme puces. Filet à l'affichage : `(cid:N)` et glyphes d'usage privé retirés de « Avant ». Test : PDF ReportLab en Helvetica avec « • » et « → » (`tests/test_pdf_glyphs.py`). Seuls `cv_v6.pdf` et `cv_original.pdf` contenaient ces artefacts ; aucun CV du corpus de mesure du score, donc l'AUC du jeu FR ne change pas.
+
+Tests : 605 verts (35 de plus), `make lint` vert.
+
+### Recette 3 (mêmes 14 feedbacks), comparée
+
+20 appels, 0,603 $ au total. Résultats dans `benchmarks/private/results/recette_4c/` (recette 2 gardée dans `recette_4c_run2/`).
+
+| # | Critère | Recette 1 | Recette 2 | Recette 3 | Statut |
+|---|---|---|---|---|---|
+| 1 | 8 cas bloqués avec le bon code | 8/8 | 8/8 | 8/8 | ✅ |
+| 2 | ≤ 20 % de suggestions retirées | 26,9 % | 0 % | **0 %** (0 / 28) | ✅ |
+| 3 | ≥ 80 % de feedbacks avec une suggestion vérifiée | 78,6 % | 100 % | **100 %** | ✅ |
+| 4 | coût moyen ≤ 0,05 $ | 0,053 $ | 0,038 $ | **0,043 $** (0,032 à 0,041 sans régénération, 0,047 à 0,071 avec) | ✅ |
+
+| Indicateur | Recette 2 | Recette 3 |
+|---|---|---|
+| Taux de régénération | 29 % | **43 %** (6 / 14) |
+| Latence moyenne / max / sans régénération | 20,7 / 41,5 / 16,9 s | 22,3 / 39,2 / 18,2 s |
+| Sortie par appel | 817 tokens | 836 tokens |
+| Codes au premier tour | `STRENGTH_UNSUPPORTED` 16, `JD_KEYWORD_ABSENT` 8, `TRAINING_AS_PRACTICE` 4, `NEW_TERM` 4 | `STRENGTH_UNSUPPORTED` 19, `JD_KEYWORD_ABSENT` 16 (13 dans des points forts), `CROSS_ENTRY` 2, `TRAINING_AS_PRACTICE` 2, `NEW_TERM` 1 |
+| `KEYWORD_DROPPED` | — | 0 (la consigne a suffi ; la règle reste un filet) |
+| Affirmations de présence retirées | — | 3 |
+| Doublons retirés de la section 2 | — | 5 |
+| Éléments coupés par la longueur | 9 | 1 |
+| Points forts retirés | 16 | 18 ; **2 feedbacks sans aucun point fort** (conseiller vente, reconversion), 4 avec un seul |
+| Cache : surcoût d'écriture / gain de lecture | 0,058 $ / 0,057 $ | 0,064 $ / 0,099 $ (gain net 0,035 $) |
+
+Un passage par cas : la hausse de r (4 → 6 régénérations) est dans la variabilité du LLM, d'un passage à l'autre ; les régénérations viennent de violations de suggestions sans lien avec 4c-bis (`CROSS_ENTRY`, `TRAINING_AS_PRACTICE`, `JD_KEYWORD_ABSENT`).
+
+### Les trois cas relus
+
+| Cas | Défaut relevé en recette 2 | Recette 3 |
+|---|---|---|
+| cv_v6 × aiko | Action hors CV : « LLM … qu'en liste de compétences ou en profil » (faux) | Corrigé : constat écrit par le système, faits vrais par construction. LLM n'est plus dans cet élément ; le cas est couvert par un test (« « LLM » : présent en projet et dans le profil ») |
+| cv_v6 × aiko | « Application IA générative » retiré par une reformulation | Corrigé : règle `KEYWORD_DROPPED` + consigne ; aucun retrait de mot-clé |
+| cv_v6 × aiko | `(cid:127)` et « fi » affichés dans « Avant » | Corrigé à l'extraction : « • » et « → » |
+| synth_fr_cuisinier | Même reformulation affichée deux fois | Corrigé (5 doublons retirés sur la recette) |
+| synth_fr_cuisinier | Suppression de « cuisine française » (compétence cachée) | Plus proposée ; la reformulation est un réordonnancement |
+| synth_reconversion_fr | Section 2 vide, « Aucun point à améliorer vérifiable » trompeur | Corrigé : nouvel ordre de coupe et message de longueur (test) ; sur ce passage, rien n'a été coupé |
+
+### Défauts qui restent (vus sur les trois cas)
+
+1. **Points forts** : 2 feedbacks sans point fort (dont synth_reconversion_fr : 3 retirés pour `STRENGTH_UNSUPPORTED` / `JD_KEYWORD_ABSENT`). C'est la réparation déterministe des citations, notée en dette technique.
+2. **« Avant » fragmentaire** : le conseil de cv_v6 s'arrête encore au milieu d'une phrase (« maîtrise des coûts d'API, »), et « Après » aussi. L'ajustement 7 (citer toutes les lignes d'une phrase) reste une consigne, pas une règle.
+3. **Faits au mot près** : « « développement » : seulement dans le profil » pour une reconversion dont les projets montrent du développement avec d'autres mots (« Application web en React et Node.js »). Vrai sur le mot, trompeur sur la capacité. Le tableau de couverture (dette technique) devra choisir ses mots-clés.
+4. **Variantes répétées dans les faits** : « indienne », « indiens », « pakistanaise », « pakistanais » listés séparément.
+5. **Phrase orpheline après retrait** : chez cv_v6, la première phrase d'un élément structure (« … outils vus uniquement en formation … ») est retirée par `strip_presence_claims` ; la seconde (« Regrouper ou signaler ce qui est issu de projets réels… ») reste, sans contexte.
+6. **Action hors CV qui pousse à écrire dans le CV** : cuisinier, « Mentionne explicitement le travail en brigade ou en équipe dans tes descriptions de poste ». Non vérifiable par construction.

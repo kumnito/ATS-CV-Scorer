@@ -375,7 +375,7 @@ class TestRendering:
         assert md.count("✓ _Vérifié automatiquement : n'ajoute aucun terme, chiffre ou outil absent") == 2
         assert "**🎯 À acquérir (hors CV)**" in md
         # hors_cv: the finding is the system's facts, Claude's constat is not shown.
-        assert "- « RAG » : absent du CV ; « RAGAS » : absent du CV → Réaliser un projet RAG évalué avec RAGAS." in md
+        assert "- le mot « RAG » est absent du CV ; le mot « RAGAS » est absent du CV → Réaliser un projet RAG évalué avec RAGAS." in md
         assert "L'offre demande RAG et RAGAS." not in md
         assert "- Place les projets avant la formation." in md
 
@@ -594,15 +594,48 @@ class TestSystemFacts:
         )
         result, _ = _run([_response(report)])
         md = result.markdown
-        assert ("- « RAG » : absent du CV ; « LLM » : présent en projet et dans le profil ; "
-                "« Docker » : seulement en formation et en liste de compétences → Développe un projet RAG documenté.") in md
+        assert ("- le mot « RAG » est absent du CV ; le mot « LLM » apparaît en projet et dans le profil ; "
+                "le mot « Docker » n'apparaît qu'en formation et en liste de compétences "
+                "→ Développe un projet RAG documenté.") in md
         assert "ne sont présents qu'en" not in md
         item = next(it for it in result.report.points_a_ameliorer if it.type == "hors_cv")
-        assert item.constat == "" and item.faits[1] == "« LLM » : présent en projet et dans le profil"
+        assert item.constat == "" and item.faits[1] == "le mot « LLM » apparaît en projet et dans le profil"
 
     def test_planned_keyword_fact(self):
         facts = claude_feedback.keyword_facts(["génération"], CVEvidence.from_cv(_make_parsed_cv()))
-        assert facts == ["« génération » : seulement sur une ligne prévue, non réalisée (en projet)"]
+        assert facts == ["le mot « génération » n'apparaît que sur une ligne prévue, non réalisée (en projet)"]
+
+    def test_fact_is_about_the_word_not_the_capability(self):
+        ev = CVEvidence.from_cv(_make_parsed_cv())
+        assert claude_feedback.keyword_facts(["RAG"], ev) == ["le mot « RAG » est absent du CV"]
+        assert claude_feedback.keyword_facts(["Docker"], ev) == [
+            "le mot « Docker » n'apparaît qu'en formation et en liste de compétences"
+        ]
+
+    def test_multi_word_keyword_is_an_expression(self):
+        facts = claude_feedback.keyword_facts(["cuisine indienne"], CVEvidence.from_cv(_make_parsed_cv()))
+        assert facts == ["l'expression « cuisine indienne » est absente du CV"]
+
+    def test_variants_with_the_same_root_are_one_fact(self):
+        """Cuisinier and reconversion cases of recette 3: indienne / indiens, accompagner / accompagnement."""
+        facts = claude_feedback.keyword_facts(
+            ["indienne", "pakistanaise", "indiens", "accompagner", "pakistanais", "accompagnement", "équipe"],
+            CVEvidence.from_cv(_make_parsed_cv()),
+        )
+        assert facts == [
+            "les mots « indienne » et « indiens » sont absents du CV",
+            "les mots « pakistanaise » et « pakistanais » sont absents du CV",
+            "les mots « accompagner » et « accompagnement » sont absents du CV",
+            "le mot « équipe » est absent du CV",
+        ]
+
+    def test_present_variants_are_one_fact(self):
+        facts = claude_feedback.keyword_facts(["documentaire", "documentaires"], CVEvidence.from_cv(_make_parsed_cv()))
+        assert facts == ["les mots « documentaire » et « documentaires » apparaissent en projet"]
+
+    def test_first_spelling_given_is_kept(self):
+        facts = claude_feedback.keyword_facts(["pytest", "Pytest"], CVEvidence.from_cv(_make_parsed_cv()))
+        assert facts == ["le mot « pytest » apparaît en projet et en liste de compétences"]
 
     def test_presence_claims_in_claude_text_are_stripped(self):
         report = _report(advice_constat="Mets en avant la recherche sémantique. RAG n'apparaît nulle part dans ton CV.")
@@ -616,7 +649,7 @@ class TestSystemFacts:
         assert "n'apparaît nulle part" not in md and "qu'en formation" not in md
         assert "- Ordonne la ligne de tests autour de l'API." in md
         assert "Mets en avant la recherche sémantique." in md
-        assert "  - _Mots-clés de l'offre : « pytest » : présent en projet et en liste de compétences_" in md
+        assert "  - _Mots-clés de l'offre : le mot « pytest » apparaît en projet et en liste de compétences_" in md
         assert result.stats.presence_claims_stripped == 2
 
     def test_instructions_leave_keyword_presence_to_the_tool(self):

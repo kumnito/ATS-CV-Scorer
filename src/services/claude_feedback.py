@@ -54,7 +54,9 @@ from src.services.cv_evidence import (
     KeywordEvidence,
     get_section_lines,
     keyword_evidence,
+    line_origin,
     origin_of,
+    term,
 )
 from src.services.rewrite_verifier import (
     Rewrite,
@@ -496,28 +498,74 @@ def _join_fr(parts: list[str]) -> str:
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " et " + parts[-1]
 
 
-def keyword_facts(keywords: list[str], evidence: CVEvidence) -> list[str]:
-    """Where each keyword is in the CV, written by the system (lot 4c-bis).
+def _keyword_lines(keyword: str, evidence: CVEvidence) -> list[str]:
+    """Lines holding a keyword, as `keyword_evidence` finds them."""
+    return evidence.lines_with(term(keyword)) if len(keyword.split()) == 1 else evidence.phrase_lines(keyword)
 
-    « LLM » : présent en projet, en liste de compétences et dans le profil
-    « RAG » : seulement en liste de compétences et dans le profil
-    « agents » : absent du CV
+
+def _group_by_root(keywords: list[str]) -> list[list[str]]:
+    """Keywords sharing a key (same folded form, plural or Snowball root) form
+    one group: « indienne » / « indiens », « accompagner » / « accompagnement »."""
+    groups: list[tuple[set[str], list[str]]] = []
+    for kw in keywords:
+        keys = set(term(kw).keys) if len(kw.split()) == 1 else {f"phrase:{fold(kw)}"}
+        hits = [g for g in groups if not g[0].isdisjoint(keys)]
+        merged_keys, merged_words = keys, []
+        for g in hits:
+            merged_keys |= g[0]
+            merged_words += g[1]
+            groups.remove(g)
+        groups.append((merged_keys, merged_words + [kw]))
+    # Order of first appearance.
+    order = {kw: i for i, kw in enumerate(keywords)}
+    return sorted((g[1] for g in groups), key=lambda words: min(order[w] for w in words))
+
+
+def _que(places: list[str]) -> str:
+    """ "que dans le profil", "qu'en projet et dans le profil" """
+    text = _join_fr(places)
+    return f"qu'{text}" if text.startswith("en ") else f"que {text}"
+
+
+def keyword_facts(keywords: list[str], evidence: CVEvidence) -> list[str]:
+    """Where each keyword appears in the CV, written by the system (lot 4c-bis).
+
+    A fact is about the word, not the capability: a CV can show a capability
+    with other words. Keywords with the same root are one fact.
+
+    le mot « LLM » apparaît en projet, en liste de compétences et dans le profil
+    le mot « RAG » n'apparaît qu'en liste de compétences et dans le profil
+    les mots « indienne » et « indiens » sont absents du CV
     """
-    unique = list({fold(k).strip(): k.strip() for k in keywords if k and k.strip()}.values())
+    first: dict[str, str] = {}
+    for k in keywords:
+        if k and k.strip():
+            first.setdefault(fold(k).strip(), k.strip())
     facts = []
-    for k in keyword_evidence(unique[:_MAX_FACT_KEYWORDS], evidence):
-        label = f"« {k.keyword} »"
-        if k.status == "absent":
-            facts.append(f"{label} : absent du CV")
-            continue
-        sections = sorted(k.sections, key=lambda sec: ORIGIN_RANK.index(origin_of(sec)))
-        places = list(dict.fromkeys(_FACT_PLACES.get(sec, "dans une autre section") for sec in sections))
-        if k.status == "practice":
-            facts.append(f"{label} : présent {_join_fr(places)}")
-        elif k.status == "planned":
-            facts.append(f"{label} : seulement sur une ligne prévue, non réalisée ({_join_fr(places)})")
+    for words in _group_by_root(list(first.values()))[:_MAX_FACT_KEYWORDS]:
+        plural = len(words) > 1
+        quoted = _join_fr([f"« {w} »" for w in words])
+        expression = not plural and len(words[0].split()) > 1
+        if plural:
+            label = f"les mots {quoted}"
         else:
-            facts.append(f"{label} : seulement {_join_fr(places)}")
+            label = f"l'expression {quoted}" if expression else f"le mot {quoted}"
+        ids = list(dict.fromkeys(i for w in words for i in _keyword_lines(w, evidence)))
+        if not ids:
+            absent = "sont absents" if plural else "est absente" if expression else "est absent"
+            facts.append(f"{label} {absent} du CV")
+            continue
+        origins = {line_origin(evidence.lines[i]) for i in ids}
+        status = next(o for o in ORIGIN_RANK if o in origins)
+        sections = sorted({evidence.lines[i].section for i in ids}, key=lambda sec: ORIGIN_RANK.index(origin_of(sec)))
+        places = list(dict.fromkeys(_FACT_PLACES.get(sec, "dans une autre section") for sec in sections))
+        verb = "apparaissent" if plural else "apparaît"
+        if status == "practice":
+            facts.append(f"{label} {verb} {_join_fr(places)}")
+        elif status == "planned":
+            facts.append(f"{label} n'{verb} que sur une ligne prévue, non réalisée ({_join_fr(places)})")
+        else:
+            facts.append(f"{label} n'{verb} {_que(places)}")
     return facts
 
 

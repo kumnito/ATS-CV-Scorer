@@ -61,6 +61,8 @@ src/
     server.py              — FastAPI : /score (pipeline complet), /find-jobs, /health
   ui/
     match_badge.py         — badge de correspondance des cartes d'offres (seuils calibrés)
+    privacy_notice.py      — encart d'information RGPD + libellé du consentement (affichés avant le dépôt)
+    upload_cleanup.py      — suppression du PDF déposé juste après l'extraction (transform_then_delete)
     pipeline_diagram.py    — schéma pipeline animé (HTML/CSS/SVG) + BRIDGE_JS
                              get_pipeline_html() rendu unique · get_stage_signal() canal JS
 app.py                     — UI Gradio (point d'entrée HF Spaces)
@@ -91,6 +93,7 @@ benchmarks/
 
 - `make lint` / `make format` couvrent `src/` et `tests/` uniquement — **pas `app.py`** (code legacy non formaté par ruff). `src/ui/` est couvert.
 - **Bridge JS pipeline diagram** : injecter du JS persistant via `gr.Blocks(head=f"<script>{JS}</script>")`, **jamais** `gr.Blocks(js=...)` — le paramètre `js=` en Gradio 4.44 passe le code via `new Function()` et brise silencieusement les event handlers (aucun upload ne fonctionne).
+- **RGPD (audit 2026-12-08)** : dépôt, recherche et feedback refusés sans la case de consentement (UI **et** handlers). Le PDF est supprimé dans un `finally` après l'extraction ; `delete_cache=(3600, 3600)` en filet. Logs : jamais de `job_title`, de requête, ni de `str(exc)` d'une erreur httpx (URL avec clés API) → `describe_http_error`. Toute évolution d'un flux de données se reporte dans `src/ui/privacy_notice.py` et la section « Confidentialité » du README. Tests : données fictives uniquement (`example.com`).
 - Secrets : `.env` (jamais commité), `.env.example` reste vide. **Ne jamais afficher la valeur d'un secret** (`cut -d'=' -f1` pour vérifier la présence, jamais `cat`/`grep` sur les valeurs).
 - pydantic-settings mappe `nom_du_champ` ↔ `NOM_DU_CHAMP` (insensible à la casse, sans préfixe).
 - Réponses Claude forcées en français via `_SYSTEM_PROMPT` (`claude_feedback.py`).
@@ -208,7 +211,7 @@ Le LLM ne juge plus lui-même si une suggestion est fidèle au CV : un vérifica
 
 ## État actuel
 
-- **610 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`) ; vérificateur de reformulations couvert par `synth_ai_engineer_genai.pdf` (`generate_ai_engineer_cv.py`) ; feedback vérifié (4c) couvert par un faux client (`tests/test_claude_feedback.py`).
+- **621 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`) ; vérificateur de reformulations couvert par `synth_ai_engineer_genai.pdf` (`generate_ai_engineer_cv.py`) ; feedback vérifié (4c) couvert par un faux client (`tests/test_claude_feedback.py`).
 - **Benchmark sectoriel** : mesure la **justesse** (secteur détecté ∈ secteurs attendus de `corpus_labels.json`, `non_detecte` = faux), et non le seul taux de détection. Sur 25 CVs : secteur juste 64 % (16/25 ; 71 % EN, 55 % FR), précision parmi les CVs détectés 89 %. Objectif ≥ 80 % non atteint. `make benchmark-sectoriel` génère `tests/fixtures/benchmark_sectoriel.csv`.
 - **Déployé** : HF Spaces `voroman/ats-cv-scorer`, remote `hf`.
 - **Keep-alive HF** : `.github/workflows/keep-alive.yml` — ping de `/` toutes les 6h (le Space `cpu-basic` s'endort après 48h d'inactivité). `workflow_dispatch` pour un ping manuel. Seul workflow du repo — **il n'y a pas de CI GitHub** (tests/lint restent locaux via `make test` / `make lint`). GitHub désactive les workflows `schedule` sur les repos publics après 60 jours sans commit : si le Space s'endort, vérifier d'abord l'onglet Actions.

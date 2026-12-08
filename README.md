@@ -157,7 +157,7 @@ flowchart TD
 
 ### Onglet 1 — Analyse du CV
 
-Déclenché à l'upload. Aucun appel réseau externe.
+Déclenché à l'upload, une fois la case d'information cochée. Traitement local, sauf deux appels à Anthropic : Vision (niveau 3, désactivé par défaut) et Claude Haiku, qui reçoit le `job_title` quand le secteur n'est pas détecté (voir « Confidentialité »).
 
 **1. Extraction — CVTransformer**
 
@@ -293,6 +293,35 @@ Réponse : `list[RankedJobMatch]` (job + scoring_result, triés par score décro
 - **Session feedback Claude** : max 5 appels par session Gradio.
 - **`VISION_LLM_ENABLED`** : désactivé par défaut (niveau 3 cascade off).
 - **`CLAUDE_CALLS_LIMIT`** : quota global processus — une fois épuisé, le feedback IA est silencieusement désactivé sans casser l'extraction ni la recherche.
+
+---
+
+## Confidentialité
+
+Le texte affiché aux utilisateurs avant le dépôt est dans `src/ui/privacy_notice.py` : un résumé visible, le détail dans un accordéon. **Il décrit le comportement du code et doit être mis à jour avec lui.**
+
+**Consentement.** Le dépôt du CV est désactivé tant que la case d'information n'est pas cochée (elle ne l'est jamais par défaut). Les handlers vérifient aussi la case côté serveur : dépôt, recherche d'offres et feedback Claude. Décocher la case efface le CV, l'analyse et les offres de la session.
+
+**Flux de données du Space :**
+
+| Destinataire | Données | Déclencheur |
+|---|---|---|
+| Hugging Face (hébergeur) | PDF déposé, le temps de l'extraction ; analyse en mémoire (`gr.State`) | dépôt |
+| Anthropic, Claude Sonnet (États-Unis) | 6 000 premiers caractères du CV en lignes numérotées, **coordonnées comprises** (pseudonymisation prévue), offre (2 000 caractères), scores | clic sur « Analyser cette offre » (+ une régénération au plus) |
+| Anthropic, Claude Haiku (États-Unis) | `job_title` lu en tête du CV | dépôt, si le secteur n'est pas détecté |
+| Adzuna, Jooble | intitulé de poste (modifiable), code postal + ville ou région | recherche |
+| France Travail | intitulé de poste, numéro de département | recherche |
+
+**Durées :**
+
+- **PDF** : supprimé juste après l'extraction (`transform_then_delete`, `src/ui/upload_cleanup.py`, dans un `finally` : même si l'extraction échoue). Filet : `gr.Blocks(delete_cache=(3600, 3600))` efface toutes les heures les fichiers temporaires de plus d'une heure, donc aucun fichier ne reste plus de deux heures.
+- **Analyse** : `gr.State`, en mémoire du processus ; Gradio 4.44 l'efface une heure après la fermeture de l'onglet. Pas de base de données.
+- **Anthropic** : entrées et sorties de l'API supprimées sous 30 jours selon sa politique publiée (jusqu'à 2 ans pour un contenu signalé comme contraire à ses règles d'utilisation) ; cache de prompt de 5 minutes.
+- **Logs du Space** : ni texte du CV, ni `job_title`, ni requête, ni URL des fournisseurs (qui contient les clés Adzuna et Jooble) — longueurs, codes HTTP et types d'exception seulement (`describe_http_error`, `job_providers/base.py`).
+
+**Vision LLM désactivée.** `VISION_LLM_ENABLED` vaut `false` par défaut et ne doit pas être activée sur le Space : Vision envoie à Anthropic une image de la première page entière (coordonnées, photo éventuelle) sans masquage. Le masquage est reporté.
+
+**API REST** (`make dev`, locale, non déployée) : `/score` envoie le CV à Claude sans case de consentement ; elle n'est destinée qu'à un usage local.
 
 ---
 

@@ -28,6 +28,13 @@ from src.services.semantic_scorer import SemanticScorer
 from src.core.sector_registry import ALL_PROFILES, PROFILE_BY_SECTOR, SECTOR_DISPLAY_NAMES
 from src.ui.match_badge import match_score_html
 from src.ui.pipeline_diagram import BRIDGE_JS, get_pipeline_html, get_stage_signal
+from src.ui.privacy_notice import (
+    CONSENT_LABEL,
+    CONSENT_REQUIRED_MD,
+    PRIVACY_DETAILS_MD,
+    PRIVACY_SUMMARY_MD,
+)
+from src.ui.upload_cleanup import delete_uploaded_file, transform_then_delete
 
 
 def _patch_gradio_client_bool_schema() -> None:
@@ -567,10 +574,12 @@ def _generate_ai_criteria(job_title: str) -> list | None:
         if sum(c.weight for c in criteria) != 100:
             budget_guard.release()
             return None
-        logger.info("_generate_ai_criteria | 5 critères IA générés pour %r", job_title)
+        # Never the title itself: it is read from the CV header.
+        logger.info("_generate_ai_criteria | %d critères IA générés (intitulé de %d caractères)",
+                    len(criteria), len(job_title))
         return criteria
     except Exception as exc:
-        logger.warning("_generate_ai_criteria | erreur : %s", exc)
+        logger.warning("_generate_ai_criteria | erreur : %s", type(exc).__name__)
         budget_guard.release()
         return None
 
@@ -885,7 +894,7 @@ def _format_cv_context_strip(parsed_cv, report: CVQualityReport) -> str:
 _PHASE_C_RESET = ("", "", gr.update(value=None), None, None)
 
 
-def on_cv_upload(cv_file, vision_calls):
+def on_cv_upload(cv_file, vision_calls, consent):
     _reset = (
         "", "", "",          # quality_md, timeline_md, profile_md
         None, None, None,    # parsed_cv_state, normalized_cv_state, quality_report_state
@@ -903,6 +912,13 @@ def on_cv_upload(cv_file, vision_calls):
 
     if cv_file is None:
         yield _reset
+        return
+
+    # Server-side guard: the upload is disabled in the UI until consent, but an
+    # API call could still reach this handler. The file is deleted unread.
+    if not consent:
+        delete_uploaded_file(cv_file.name, remove_empty_parent=True)
+        yield _reset[:6] + (CONSENT_REQUIRED_MD,) + _reset[7:]
         return
 
     # ── yield 1 : rendu unique du schéma + signal "extract" ──────────
@@ -923,7 +939,10 @@ def on_cv_upload(cv_file, vision_calls):
     # garantie d'animation, ni le temps passé hors du générateur aux yield.
     _t_step = time.perf_counter()
     allow_vision = vision_calls < MAX_VISION_CALLS_PER_SESSION
-    normalized_cv = _cv_transformer.transform(cv_file.name, allow_vision=allow_vision)
+    # The PDF is deleted right after extraction, even if it fails.
+    normalized_cv = transform_then_delete(
+        _cv_transformer.transform, cv_file.name, allow_vision=allow_vision
+    )
     _processing_s = time.perf_counter() - _t_step
     if normalized_cv.extraction_method == "vision_llm":
         vision_calls += 1
@@ -1076,6 +1095,23 @@ def on_cv_clear():
     )
 
 
+_CV_INPUT_LABEL = "CV (PDF)"
+_CV_INPUT_LOCKED_LABEL = "CV (PDF) — cochez d'abord la case d'information ci-dessus"
+
+
+def on_consent_change(consent):
+    """Unlock the upload on consent. On withdrawal, lock it and erase the CV,
+    its analysis and the offers found (tabs 1 and 2)."""
+    upload_reset = list(on_cv_clear())
+    upload_reset[9] = gr.update()  # keep vision_calls_state: toggling must not reset the quota
+    search_reset = _search_reset_outputs("")
+    if consent:
+        keep = [gr.update()] * (len(upload_reset) + len(search_reset))
+        return [gr.update(interactive=True, label=_CV_INPUT_LABEL)] + keep
+    locked = gr.update(value=None, interactive=False, label=_CV_INPUT_LOCKED_LABEL)
+    return [locked, *upload_reset, *search_reset]
+
+
 # ── Handler 1b : correction manuelle du secteur ──────────────────────────────
 
 def on_sector_override(choice, normalized_cv, parsed_cv):
@@ -1189,11 +1225,17 @@ def on_filter_change(matches, source_filter, salary_only):
     return _render_job_slots(matches, source_filter, salary_only)
 
 
-def on_search(parsed_cv, region, title_override, cv_embedding, active_providers):
+def _search_reset_outputs(status: str) -> list:
+    """Outputs of on_search with no result: status, empty offers, hidden slots."""
+    outputs = [status, [], "", "", gr.update(value=_SOURCE_FILTER_ALL), gr.update(value=False)]
+    return outputs + _empty_job_slots()
+
+
+def on_search(parsed_cv, region, title_override, cv_embedding, active_providers, consent):
+    if not consent:
+        return _search_reset_outputs(CONSENT_REQUIRED_MD)
     if parsed_cv is None:
-        status = "⚠️ Uploadez d'abord votre CV en onglet 1."
-        outputs = [status, [], "", "", gr.update(value=_SOURCE_FILTER_ALL), gr.update(value=False)]
-        return outputs + _empty_job_slots()
+        return _search_reset_outputs("⚠️ Uploadez d'abord votre CV en onglet 1.")
 
     # Apply user's title override before searching
     if title_override and title_override.strip():
@@ -1291,7 +1333,11 @@ _ANALYZE_STAGE_MD = {
 
 
 def _make_analyze_handler(index: int):
-    def _analyze_one(parsed_cv, matches, feedback_calls, sector_result, quality_report):
+    def _analyze_one(parsed_cv, matches, feedback_calls, sector_result, quality_report, consent):
+        if not consent:
+            yield gr.update(value=CONSENT_REQUIRED_MD, visible=True), feedback_calls
+            return
+
         if not matches or index >= len(matches):
             yield gr.update(value="", visible=False), feedback_calls
             return
@@ -1330,7 +1376,8 @@ def _make_analyze_handler(index: int):
         except ClaudeServiceError as exc:
             feedback = f"⚠️ {exc}"
         except Exception as exc:
-            logger.warning("analyze_one | erreur inattendue lors du feedback Claude : %s", exc)
+            logger.warning("analyze_one | erreur inattendue lors du feedback Claude : %s",
+                           type(exc).__name__)
             feedback = "⚠️ Feedback Claude indisponible pour le moment — réessayez plus tard."
         yield gr.update(value=feedback, visible=True), feedback_calls
 
@@ -1344,6 +1391,10 @@ with gr.Blocks(
     theme=THEME,
     css=CUSTOM_CSS,
     head=f"<script>{BRIDGE_JS}</script>",
+    # Safety net for uploads that never reach on_cv_upload (which deletes the
+    # PDF right after extraction): every hour, delete cached files older than
+    # one hour, so no file stays more than two hours.
+    delete_cache=(3600, 3600),
 ) as demo:
     gr.Markdown("# 📋 ATS CV Scorer")
 
@@ -1367,8 +1418,17 @@ with gr.Blocks(
             gr.Markdown(
                 "Uploadez votre CV pour obtenir immédiatement une **analyse qualité ATS** — "
                 "lisibilité parseur, solidité du profil, timeline carrière et actions prioritaires. "
-                "Aucun appel réseau externe n'est déclenché à cette étape."
+                "L'analyse est faite sur le serveur du service ; seul l'intitulé de poste "
+                "est envoyé à Claude (Anthropic), si votre métier n'est pas reconnu, pour "
+                "adapter les critères."
             )
+            gr.Markdown(PRIVACY_SUMMARY_MD, elem_id="privacy-notice")
+            with gr.Accordion(
+                "Détail : responsable, destinataires, durées de conservation, vos droits",
+                open=False,
+            ):
+                gr.Markdown(PRIVACY_DETAILS_MD)
+            consent_checkbox = gr.Checkbox(label=CONSENT_LABEL, value=False)
             pipeline_diagram_html = gr.HTML(
                 value=get_pipeline_html(active_stage=None),
                 elem_id="pipeline-diagram",
@@ -1381,7 +1441,10 @@ with gr.Blocks(
             with gr.Row():
                 with gr.Column(scale=1):
                     cv_input = gr.File(
-                        label="CV (PDF)", file_types=[".pdf"], elem_classes=["cv-upload"]
+                        label=_CV_INPUT_LOCKED_LABEL,
+                        file_types=[".pdf"],
+                        elem_classes=["cv-upload"],
+                        interactive=False,  # unlocked by consent_checkbox
                     )
                     profile_md = gr.Markdown()
                     skills_html = gr.HTML()
@@ -1408,9 +1471,11 @@ with gr.Blocks(
         with gr.Tab("🔍 Recherche d'offres"):
             gr.Markdown(
                 "Recherchez des offres correspondant à votre profil via **Adzuna**, "
-                "scorées automatiquement par similarité sémantique. Demandez ensuite un "
-                "**feedback Claude personnalisé** pour chaque offre à la demande — "
-                "aucun appel IA n'est déclenché tant que vous ne cliquez pas sur « Analyser »."
+                "**Jooble** et **France Travail**, scorées automatiquement par similarité "
+                "sémantique : la recherche leur envoie l'intitulé de poste et votre "
+                "localisation. Demandez ensuite un **feedback Claude personnalisé** pour "
+                "une offre : chaque clic sur « Analyser cette offre » envoie le texte de "
+                "votre CV et celui de l'offre à Anthropic (États-Unis)."
             )
             sources_html = gr.HTML()
             active_providers_checkbox = gr.CheckboxGroup(
@@ -1492,7 +1557,9 @@ with gr.Blocks(
     ]
 
     cv_input.upload(
-        fn=on_cv_upload, inputs=[cv_input, vision_calls_state], outputs=_upload_outputs
+        fn=on_cv_upload,
+        inputs=[cv_input, vision_calls_state, consent_checkbox],
+        outputs=_upload_outputs,
     )
     cv_input.clear(fn=on_cv_clear, outputs=_upload_outputs)
 
@@ -1521,8 +1588,15 @@ with gr.Blocks(
             job_title_input,
             cv_embedding_state,
             active_providers_checkbox,
+            consent_checkbox,
         ],
         outputs=_search_outputs,
+    )
+
+    consent_checkbox.change(
+        fn=on_consent_change,
+        inputs=[consent_checkbox],
+        outputs=[cv_input, *_upload_outputs, *_search_outputs],
     )
 
     _filter_outputs = []
@@ -1545,6 +1619,7 @@ with gr.Blocks(
                 feedback_calls_state,
                 sector_result_state,
                 quality_report_state,
+                consent_checkbox,
             ],
             outputs=[slot_feedback_md, feedback_calls_state],
         )

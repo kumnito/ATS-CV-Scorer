@@ -264,13 +264,13 @@ Validés ensuite :
 
 | Étape | Contenu | Commit (GitHub `main`) | Statut |
 |---|---|---|---|
-| Correctif API | `/score` renvoie 503 sur `ClaudeServiceError` | `e10e661` | livré, déployé |
-| 4a | `section_lines`, titres sans accents, colonnes, lignes Vision, `text_norm.fold` | `49bebf6` | livré, déployé |
-| 4b | `cv_evidence` (index, `KeywordEvidence`), `rewrite_verifier`, fixture synthétique, critères de recette dans CLAUDE.md | `a199e44` | livré, déployé |
-| SDK | `anthropic==2.17.0`, `httpx2==2.18.1`, `httpcore2==2.18.1`, `jiter==0.19.0` ; tests sur `httpx2` | `8cea6ce` | livré, déployé |
+| Correctif API | `/score` renvoie 503 sur `ClaudeServiceError` | `4d4983a` | livré, déployé |
+| 4a | `section_lines`, titres sans accents, colonnes, lignes Vision, `text_norm.fold` | `4a54fa9` | livré, déployé |
+| 4b | `cv_evidence` (index, `KeywordEvidence`), `rewrite_verifier`, fixture synthétique, critères de recette dans CLAUDE.md | `5910eba` | livré, déployé |
+| SDK | `anthropic==2.17.0`, `httpx2==2.18.1`, `httpcore2==2.18.1`, `jiter==0.19.0` ; tests sur `httpx2` | `d6b2c34` | livré, déployé |
 | 4c | Sortie structurée, régénération, rendu, repère UI, logs, lignes « prévues » ; ajustements 1 à 8 de la recette | poussé, déployé (2026-12-08) | **implémenté ; recette 1 KO, recette 2 OK sur les 4 critères (section 13) ; refusé à la relecture → 4c-bis (section 14), recette 3 OK, validée ; déployé le 2026-12-08** |
 
-- **Déploiement** : Space `voroman/ats-cv-scorer` au commit `8866e8d`, procédure hf-deploy (contenu identique à `main` `8cea6ce`). Reconstruction complète de l'image (`requirements.txt` modifié), puis **RUNNING** sans erreur environ 5 min 40 après le push, et `GET /` → 200. Aucun changement visible.
+- **Déploiement** : Space `voroman/ats-cv-scorer` au commit `8866e8d` de l'ancien historique du Space (remplacé par un commit unique lors de la purge RGPD), procédure hf-deploy (contenu identique à `main` `d6b2c34`). Reconstruction complète de l'image (`requirements.txt` modifié), puis **RUNNING** sans erreur environ 5 min 40 après le push, et `GET /` → 200. Aucun changement visible.
 - **Tests** : 506 verts, `make lint` vert.
 
 ### Résultats des cas d'acceptation (4b)
@@ -434,7 +434,7 @@ Même script, même jeu (14 feedbacks), mêmes critères. Les résultats de la r
 
 #### Effet de l'ajustement 8 sur le score CV / offre (`measure_scoring.py --fr-set`)
 
-Avant : worktree de `1fe7dcf` (`--src-root`). Calibration : 120 paires, dont 12 adaptées ; réservoir : 1 488 paires, dont 119 adaptées.
+Avant : worktree de `052d92e` (`--src-root`). Calibration : 120 paires, dont 12 adaptées ; réservoir : 1 488 paires, dont 119 adaptées.
 
 | AUC | Calibration avant | Calibration après | Réservoir avant | Réservoir après |
 |---|---|---|---|---|

@@ -1,9 +1,16 @@
 """Hugging Face Spaces entry point — Gradio interface for ATS CV Scorer."""
 
 import logging
+import os
 import time
 
-from src.core.logging_setup import configure_logging, quiet_http_loggers
+# Before importing Gradio (forced, not setdefault: a Space variable set to
+# "True" must not turn it back on). gradio/strings.py reads it at import time
+# (messages fetched from Hugging Face), analytics.py on each event; any value
+# other than "True" disables the version check, messages and telemetry.
+os.environ["GRADIO_ANALYTICS_ENABLED"] = "False"
+
+from src.core.logging_setup import configure_logging, quiet_http_loggers  # noqa: E402
 
 # Before any other import: httpx logs each request URL (job title, city, API
 # keys) at INFO — raised to WARNING here (RGPD recette 2026-12-08).
@@ -1422,6 +1429,7 @@ def _make_analyze_handler(index: int):
 
 with gr.Blocks(
     title="ATS CV Scorer",
+    analytics_enabled=False,  # with GRADIO_ANALYTICS_ENABLED above: no telemetry
     theme=THEME,
     css=CUSTOM_CSS,
     head=f"<script>{BRIDGE_JS}</script>",

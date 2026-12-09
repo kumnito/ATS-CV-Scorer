@@ -196,3 +196,12 @@ def test_no_english_anchor_outside_it_and_digital():
     assert english_anchor(ALL_PROFILES["infirmier"]) is None
     assert english_anchor(ALL_PROFILES["devops"]) == "DevOps engineer"
     assert english_anchor(ALL_PROFILES["ml_engineer"]) == "Machine Learning Engineer"
+
+
+def test_suggestion_offered_only_with_a_title_and_a_free_place():
+    from src.services.title_expansion import can_suggest_titles
+
+    assert not can_suggest_titles([])
+    assert not can_suggest_titles(["  "])
+    assert can_suggest_titles(["Infirmier"])
+    assert not can_suggest_titles(["a", "b", "c", "d"])

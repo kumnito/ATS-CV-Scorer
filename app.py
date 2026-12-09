@@ -42,6 +42,7 @@ from src.services.title_expansion import (
     MAX_SEARCH_TITLES,
     TitlePlan,
     build_title_plan,
+    can_suggest_titles,
     plan_from_selection,
 )
 from src.core.sector_registry import ALL_PROFILES, PROFILE_BY_SECTOR, SECTOR_DISPLAY_NAMES
@@ -50,9 +51,12 @@ from src.ui.pipeline_diagram import BRIDGE_JS, get_pipeline_html, get_stage_sign
 from src.ui.privacy_notice import (
     CONSENT_LABEL,
     CONSENT_REQUIRED_MD,
+    PRIVACY_DETAILS_LABEL,
     PRIVACY_DETAILS_MD,
     PRIVACY_SUMMARY_MD,
+    UPLOAD_LOCKED_MD,
 )
+from src.ui.search_summary import search_summary_html
 from src.ui.safe_handler import UNEXPECTED_ERROR_MD, safe_handler
 from src.ui.upload_cleanup import delete_uploaded_file, transform_then_delete
 
@@ -156,15 +160,24 @@ CUSTOM_CSS = """
 .gradio-container {
     --app-border: var(--border-color-primary);
     --app-card-bg: var(--background-fill-primary);
-    --app-text-secondary: var(--body-text-color-subdued);
+    /* slate-500 : contraste 4,7:1 sur blanc (le gris « subdued » du thème,
+       slate-400, n'atteint que 2,6:1) */
+    --app-text-secondary: #64748b;
     --app-badge-bg: #eef2ff;
     --app-badge-text: #4338ca;
+    /* Teintes des badges de correspondance (match_badge : #22c55e / #f59e0b),
+       assombries pour le texte : contraste ≥ 4,5:1 sur fond clair */
+    --match-strong-text: #15803d;
+    --match-partial-text: #b45309;
     background: var(--background-fill-secondary);
 }
 
 .dark .gradio-container {
+    --app-text-secondary: var(--body-text-color-subdued);
     --app-badge-bg: #312e81;
     --app-badge-text: #c7d2fe;
+    --match-strong-text: #4ade80;
+    --match-partial-text: #fbbf24;
 }
 
 /* Cards résultats */
@@ -214,14 +227,27 @@ CUSTOM_CSS = """
 }
 
 /* Bouton "Analyser" — style outline discret */
+/* Action secondaire : contour, texte indigo (cliquable, jamais grisé) */
 .analyze-outline {
     background: transparent !important;
     border: 1px solid var(--app-border) !important;
-    color: var(--app-text-secondary) !important;
+    color: var(--app-badge-text) !important;
 }
 .analyze-outline:hover {
     border-color: #6366f1 !important;
     color: #6366f1 !important;
+}
+
+/* Action principale de l'étape : un seul bouton plein par onglet */
+.primary-cta {
+    background: #4f46e5 !important;
+    border-color: #4f46e5 !important;
+    color: #ffffff !important;
+}
+.primary-cta:hover { background: #4338ca !important; }
+.primary-cta:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 
 /* Zone d'upload du CV */
@@ -233,6 +259,89 @@ CUSTOM_CSS = """
 .cv-upload .wrap:hover {
     border-color: #6366f1 !important;
     background-color: var(--app-badge-bg);
+}
+
+/* Dépôt verrouillé tant que la case n'est pas cochée : grisé, sans survol */
+.cv-upload-locked {
+    opacity: 0.5;
+    pointer-events: none;
+}
+.upload-hint {
+    background: var(--block-background-fill) !important;
+    padding: 2px 12px 8px !important;
+}
+.upload-hint p {
+    font-size: 13px !important;
+    color: var(--app-text-secondary) !important;
+    margin: 0 !important;
+}
+/* La zone de dépôt occupe toute la largeur du bloc */
+.cv-upload button,
+.cv-upload .wrap {
+    width: 100% !important;
+}
+
+/* Accroche */
+#hero h1 { margin-bottom: 0.15rem; }
+#hero p {
+    font-size: 1.05rem;
+    color: var(--app-text-secondary);
+    margin-top: 0;
+}
+
+/* Encart « Vos données » : premier niveau */
+#privacy-notice h3 { margin: 0 0 0.35rem; font-size: 1rem; }
+#privacy-notice ul { margin: 0; }
+#privacy-notice li { font-size: 14px; margin: 0.15rem 0; }
+
+/* Intitulés recherchés : pas de bouton « tout effacer », la croix de
+   chaque étiquette suffit */
+.title-chips .remove-all { display: none !important; }
+
+/* Barre de synthèse des résultats */
+.search-summary {
+    border: 0.5px solid var(--app-border);
+    border-radius: 12px;
+    padding: 0.9rem 1.1rem;
+    background: var(--app-card-bg);
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+.summary-counts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.3rem 0.5rem;
+    font-size: 15px;
+    color: var(--body-text-color);
+}
+.summary-counts b { font-size: 1.5rem; font-weight: 700; }
+.summary-sep { color: var(--app-text-secondary); }
+.summary-strong b { color: var(--match-strong-text); }
+.summary-partial b { color: var(--match-partial-text); }
+.summary-titles { display: flex; flex-wrap: wrap; gap: 6px; }
+.title-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--app-badge-bg);
+    color: var(--app-badge-text);
+}
+.title-pill b { font-weight: 700; }
+.title-pill.skipped {
+    background: transparent;
+    color: var(--app-text-secondary);
+    border: 1px dashed var(--app-border);
+    cursor: help;
+}
+.summary-meta { font-size: 12px; color: var(--app-text-secondary); }
+@media (max-width: 480px) {
+    .summary-sep { display: none; }
+    .summary-counts { gap: 0 0.9rem; }
 }
 
 /* Intitulés recherchés — étiquettes de la liste à choix multiples */
@@ -689,22 +798,6 @@ def on_load_check_providers():
     return _format_sources_html(status_map), status_map
 
 
-def _format_source_stats(result) -> str:
-    if not result.matches:
-        return ""
-    parts = []
-    for name, (label, _) in _PROVIDER_LABELS.items():
-        n = result.source_counts.get(name, 0)
-        if n:
-            parts.append(f"{label} ({n})")
-    if not parts:
-        return ""
-    line = " · ".join(parts)
-    if result.duplicates_removed:
-        line += f" · doublons retirés ({result.duplicates_removed})"
-    return f"📊 {line}"
-
-
 def _extraction_badge_html(report: CVQualityReport) -> str:
     m, c = report.extraction_method, report.extraction_confidence
     if m == "pdfplumber":
@@ -931,7 +1024,10 @@ def _format_cv_context_strip(parsed_cv, report: CVQualityReport) -> str:
 
 # ── Handler 1 : traitement du CV ─────────────────────────────────────────────
 
-_PHASE_C_RESET = ("", "", gr.update(value=None), None, None)
+# Search tab, while no CV is analysed: why the search button is disabled.
+_NO_CV_MD = "Déposez d'abord votre CV dans l'onglet « Analyse du CV » pour lancer une recherche."
+# The sector correction only appears once the CV is analysed.
+_PHASE_C_RESET = ("", "", gr.update(value=None, visible=False), None, None)
 # Title tags of the search tab, emptied with the analysis.
 _TITLES_RESET = gr.update(value=[], choices=[])
 
@@ -971,7 +1067,7 @@ def on_cv_upload(cv_file, vision_calls, consent):
     _reset = (
         "", "", "",          # quality_md, timeline_md, profile_md
         None, None, None,    # parsed_cv_state, normalized_cv_state, quality_report_state
-        "⚠️ Uploadez votre CV en onglet 1 pour commencer.",  # cv_context_md
+        _NO_CV_MD,  # cv_context_md
         gr.update(interactive=False),                         # search_btn
         _TITLES_RESET,                                        # title_chips
         vision_calls,                                         # vision_calls_state
@@ -998,7 +1094,7 @@ def on_cv_upload(cv_file, vision_calls, consent):
     yield (
         "", "", "",
         None, None, None,
-        "⚠️ Uploadez votre CV en onglet 1 pour commencer.",
+        _NO_CV_MD,
         gr.update(interactive=False),
         _TITLES_RESET,
         vision_calls, None, "", "",
@@ -1039,7 +1135,7 @@ def on_cv_upload(cv_file, vision_calls, consent):
     yield (
         "", "", "",
         None, None, None,
-        "⚠️ Uploadez votre CV en onglet 1 pour commencer.",
+        _NO_CV_MD,
         gr.update(interactive=False),
         _TITLES_RESET,
         vision_calls, None, "", "",
@@ -1059,7 +1155,7 @@ def on_cv_upload(cv_file, vision_calls, consent):
     yield (
         "", "", "",
         None, None, None,
-        "⚠️ Uploadez votre CV en onglet 1 pour commencer.",
+        _NO_CV_MD,
         gr.update(interactive=False),
         _TITLES_RESET,
         vision_calls, None, "", "",
@@ -1080,7 +1176,7 @@ def on_cv_upload(cv_file, vision_calls, consent):
     yield (
         "", "", "",
         None, None, None,
-        "⚠️ Uploadez votre CV en onglet 1 pour commencer.",
+        _NO_CV_MD,
         gr.update(interactive=False),
         _TITLES_RESET,
         vision_calls, None, "", "",
@@ -1135,7 +1231,7 @@ def on_cv_upload(cv_file, vision_calls, consent):
         normalized_cv,
         quality_report,
         _format_cv_context_strip(parsed_cv, quality_report),
-        gr.update(interactive=True),
+        gr.update(interactive=bool(_title_plan(parsed_cv.target_title).all)),  # needs a title
         _title_chips_update(parsed_cv),  # header title only, never a past position
         vision_calls,
         cv_embedding,
@@ -1144,7 +1240,7 @@ def on_cv_upload(cv_file, vision_calls, consent):
         # Phase C outputs:
         _format_sector_detection_html(sector_result, ai_badge=ai_badge),
         criteria_html,
-        gr.update(value=None),
+        gr.update(value=None, visible=True),  # correction offered once analysed
         sector_result,
         ai_criteria,
         gr.update(),                   # schéma intact — JS bridge gère l'état done
@@ -1156,7 +1252,7 @@ def on_cv_clear():
     return (
         "", "", "",
         None, None, None,
-        "⚠️ Uploadez votre CV en onglet 1 pour commencer.",
+        _NO_CV_MD,
         gr.update(interactive=False),
         _TITLES_RESET,
         0,
@@ -1168,8 +1264,7 @@ def on_cv_clear():
     )
 
 
-_CV_INPUT_LABEL = "CV (PDF)"
-_CV_INPUT_LOCKED_LABEL = "CV (PDF) — cochez d'abord la case d'information ci-dessus"
+_CV_INPUT_LABEL = "Votre CV (PDF)"
 
 
 def on_consent_change(consent):
@@ -1180,9 +1275,10 @@ def on_consent_change(consent):
     search_reset = _search_reset_outputs("")
     if consent:
         keep = [gr.update()] * (len(upload_reset) + len(search_reset))
-        return [gr.update(interactive=True, label=_CV_INPUT_LABEL)] + keep
-    locked = gr.update(value=None, interactive=False, label=_CV_INPUT_LOCKED_LABEL)
-    return [locked, *upload_reset, *search_reset]
+        unlocked = gr.update(interactive=True, elem_classes=["cv-upload"])
+        return [unlocked, gr.update(visible=False)] + keep
+    locked = gr.update(value=None, interactive=False, elem_classes=["cv-upload", "cv-upload-locked"])
+    return [locked, gr.update(visible=True), *upload_reset, *search_reset]
 
 
 # ── Handler 1b : correction manuelle du secteur ──────────────────────────────
@@ -1300,7 +1396,11 @@ def on_filter_change(matches, source_filter, salary_only):
 
 def _search_reset_outputs(status: str) -> list:
     """Outputs of on_search with no result: status, empty offers, hidden slots."""
-    outputs = [status, [], "", "", gr.update(value=_SOURCE_FILTER_ALL), gr.update(value=False)]
+    outputs = [
+        status, [], "",
+        gr.update(value=_SOURCE_FILTER_ALL, visible=False),
+        gr.update(value=False, visible=False),
+    ]
     return outputs + _empty_job_slots()
 
 
@@ -1312,23 +1412,32 @@ def _location_display(result) -> str:
     return f"{result.location_used}{radius}"
 
 
-def _titles_display(result) -> str:
-    """Each title searched with the offers it brought (after deduplication)."""
-    parts = []
-    for title, count in result.title_counts:
-        if count is None:
-            parts.append(f"*{title}* (non interrogé : assez d'offres proches de votre profil)")
-        else:
-            parts.append(f"**{title}** ({count} offre{'s' if count > 1 else ''})")
-    return " · ".join(parts)
+_NO_TITLE_MD = "Ajoutez au moins un intitulé de poste pour lancer la recherche."  # also title_hint_md
 
 
 def _quota_note(result) -> str:
     if "adzuna" not in result.quota_skipped:
         return ""
     return (
-        "\n\n⏸️ **Adzuna** : plafond d'appels du service atteint pour aujourd'hui "
-        "(ou ce mois-ci) — la recherche a été faite sans Adzuna."
+        "⏸️ Adzuna a atteint sa limite de recherches pour aujourd'hui : "
+        "les offres viennent des autres sources."
+    )
+
+
+def on_titles_change(titles, parsed_cv):
+    """Search controls follow the tags: the suggestion button shows only when
+    it can add a title, and the search button is disabled, with a one-line
+    reason, while there is no title (only titles leave for the job sites)."""
+    selected = [t for t in (titles or []) if str(t).strip()]
+    can_suggest = can_suggest_titles(selected) and any(
+        t not in selected for t in _title_plan(selected[0]).equivalents
+    )
+    if parsed_cv is None:
+        return gr.update(visible=can_suggest), gr.update(), gr.update(visible=False)
+    return (
+        gr.update(visible=can_suggest),
+        gr.update(interactive=bool(selected)),
+        gr.update(visible=not selected),
     )
 
 
@@ -1348,15 +1457,16 @@ def on_search(parsed_cv, region, titles, cv_embedding, active_providers, consent
     if not consent:
         return _search_reset_outputs(CONSENT_REQUIRED_MD)
     if parsed_cv is None:
-        return _search_reset_outputs("⚠️ Uploadez d'abord votre CV en onglet 1.")
+        return _search_reset_outputs(_NO_CV_MD)
 
     # The tags kept (or typed) by the user are the titles searched. A tag that
     # was suggested as an equivalent is searched adaptively; any other is primary.
     known = [*_title_plan(parsed_cv.target_title).equivalents, *(suggested_equivalents or [])]
     plan = plan_from_selection(titles or [], known_equivalents=known)
     if not plan.primary:
-        # No tag: the first skills of the CV, never the title the user removed.
-        parsed_cv = parsed_cv.model_copy(update={"target_title": None})
+        # Only job titles leave for the job sites (privacy notice): no search
+        # on the CV skills.
+        return _search_reset_outputs(_NO_TITLE_MD)
 
     result = find_matching_jobs(
         parsed_cv,
@@ -1365,52 +1475,31 @@ def on_search(parsed_cv, region, titles, cv_embedding, active_providers, consent
         cv_embedding=cv_embedding,
         region=region or None,
         active_providers=active_providers,
-        title_plan=plan if plan.primary else None,
+        title_plan=plan,
     )
     matches = result.matches
+    location = region or _location_display(result)
 
-    query_display = ""
-    if result.title_counts:
-        query_display = f"🔍 Intitulés : {_titles_display(result)} · 📍 {_location_display(result)}"
-
-    # Build the profile summary line for the status header
-    main_title = plan.primary[0] if plan.primary else None
-    profile_line = f"**Profil :** {main_title or '_non déterminé_'}"
-    if region:
-        profile_line += f" · 🗺️ {region}"
-    else:
-        profile_line += f" · 📍 {_location_display(result)}"
-    profile_line += _quota_note(result)
-
-    few_results_note = (
-        "\n\n⚠️ Peu d'offres correspondantes trouvées — "
-        "essayez d'élargir le rayon géographique ou de préciser votre titre de poste."
-        if result.few_results
-        else ""
-    )
-
-    if matches:
-        status = (
-            f"## ✅ {len(matches)} offre(s) trouvée(s), classées par score de compatibilité décroissant\n"
-            f"{profile_line}{few_results_note}"
+    notes = [note for note in (_quota_note(result),) if note]
+    if matches and result.few_results:
+        notes.append(
+            "Peu d'offres proches de votre profil : ajoutez un intitulé ou choisissez une région."
         )
-    else:
-        status = (
-            f"## 😕 Aucune offre ne correspond à votre profil pour le moment\n{profile_line}\n\n"
-            "Essayez d'ajouter un **intitulé de poste** dans « Intitulés recherchés », "
-            "ou un CV mentionnant plus explicitement votre intitulé, "
-            "vos **compétences clés** et votre **ville**, ou réessayez un peu plus tard."
-        )
+    if not matches:
+        notes.insert(0, (
+            "### Aucune offre trouvée pour le moment\n"
+            f"Recherche : {', '.join(plan.all)} · 📍 {location}. "
+            "Ajoutez un intitulé, choisissez une région, ou réessayez plus tard."
+        ))
+    status = "\n\n".join(notes)
 
-    source_stats = _format_source_stats(result)
-
+    show_filters = bool(matches)
     outputs = [
         status,
         matches,
-        query_display,
-        source_stats,
-        gr.update(value=_SOURCE_FILTER_ALL),
-        gr.update(value=False),
+        search_summary_html(result, location, MAX_JOB_RESULTS),
+        gr.update(value=_SOURCE_FILTER_ALL, visible=show_filters),
+        gr.update(value=False, visible=show_filters),
     ]
     for i in range(MAX_JOB_RESULTS):
         outputs += _slot_updates(rank=i + 1, match=matches[i]) if i < len(matches) else _slot_updates()
@@ -1508,7 +1597,12 @@ with gr.Blocks(
     # one hour, so no file stays more than two hours.
     delete_cache=(3600, 3600),
 ) as demo:
-    gr.Markdown("# 📋 ATS CV Scorer")
+    gr.Markdown(
+        "# ATS CV Scorer\n"
+        "Vérifiez comment les logiciels de recrutement lisent votre CV, "
+        "puis trouvez les offres qui vous correspondent.",
+        elem_id="hero",
+    )
 
     parsed_cv_state = gr.State(None)
     normalized_cv_state = gr.State(None)
@@ -1528,20 +1622,19 @@ with gr.Blocks(
 
         # ── Onglet 1 : Analyse du CV ──────────────────────────────────────────
         with gr.Tab("📋 Analyse du CV"):
-            gr.Markdown(
-                "Uploadez votre CV pour obtenir immédiatement une **analyse qualité ATS** — "
-                "lisibilité parseur, solidité du profil, timeline carrière et actions prioritaires. "
-                "L'analyse est faite sur le serveur du service ; seul l'intitulé de poste "
-                "est envoyé à Claude (Anthropic), si votre métier n'est pas reconnu, pour "
-                "adapter les critères."
-            )
+            # Step 1, one action: read what happens to the data, accept, drop the PDF.
             gr.Markdown(PRIVACY_SUMMARY_MD, elem_id="privacy-notice")
-            with gr.Accordion(
-                "Détail : responsable, destinataires, durées de conservation, vos droits",
-                open=False,
-            ):
+            with gr.Accordion(PRIVACY_DETAILS_LABEL, open=False):
                 gr.Markdown(PRIVACY_DETAILS_MD)
-            consent_checkbox = gr.Checkbox(label=CONSENT_LABEL, value=False)
+            with gr.Group(elem_id="upload-block"):
+                consent_checkbox = gr.Checkbox(label=CONSENT_LABEL, value=False, container=True)
+                upload_hint_md = gr.Markdown(f"🔒 {UPLOAD_LOCKED_MD}", elem_classes=["upload-hint"])
+                cv_input = gr.File(
+                    label=_CV_INPUT_LABEL,
+                    file_types=[".pdf"],
+                    elem_classes=["cv-upload", "cv-upload-locked"],
+                    interactive=False,  # unlocked by consent_checkbox
+                )
             pipeline_diagram_html = gr.HTML(
                 value=get_pipeline_html(active_stage=None),
                 elem_id="pipeline-diagram",
@@ -1553,12 +1646,6 @@ with gr.Blocks(
             )
             with gr.Row():
                 with gr.Column(scale=1):
-                    cv_input = gr.File(
-                        label=_CV_INPUT_LOCKED_LABEL,
-                        file_types=[".pdf"],
-                        elem_classes=["cv-upload"],
-                        interactive=False,  # unlocked by consent_checkbox
-                    )
                     profile_md = gr.Markdown()
                     skills_html = gr.HTML()
                 with gr.Column(scale=3):
@@ -1574,46 +1661,41 @@ with gr.Blocks(
                     sector_override_dropdown = gr.Dropdown(
                         choices=_SECTOR_DROPDOWN_CHOICES,
                         label="Corriger le secteur / métier",
+                        info="Si le métier détecté ne correspond pas à votre CV.",
                         value=None,
                         interactive=True,
+                        visible=False,  # shown once the CV is analysed
                     )
                 with gr.Column(scale=2):
                     sector_criteria_html = gr.HTML()
 
         # ── Onglet 2 : Recherche d'offres ─────────────────────────────────────
         with gr.Tab("🔍 Recherche d'offres"):
-            gr.Markdown(
-                "Recherchez des offres correspondant à votre profil via **Adzuna** et "
-                "**France Travail**, scorées automatiquement par similarité sémantique : "
-                "la recherche leur envoie les intitulés de poste ci-dessous (celui de votre "
-                "CV et, si besoin, des intitulés équivalents tirés de notre liste interne "
-                "de métiers) et votre localisation. **Jooble** (siège en Ukraine) est "
-                "désactivée par défaut : cochez-la dans « Sources actives » pour "
-                "l'interroger aussi ; elle ne reçoit que le premier intitulé. Demandez ensuite un "
-                "**feedback Claude personnalisé** pour une offre : chaque clic sur "
-                "« Analyser cette offre » envoie le texte de votre CV et celui de l'offre "
-                "à Anthropic (États-Unis)."
-            )
-            sources_html = gr.HTML()
-            active_providers_checkbox = gr.CheckboxGroup(
-                choices=[(f"{label} ({sub})", key) for key, (label, sub) in _PROVIDER_LABELS.items()],
-                value=_default_active_providers(),
-                label="Sources actives",
-            )
-            gr.Markdown("🔒 Clés API gérées par le service · aucune configuration requise")
+            gr.Markdown("Trouvez les offres proches de votre CV, classées de la plus à la moins proche.")
+            with gr.Accordion("Sources d'offres et données envoyées", open=False):
+                gr.Markdown(
+                    "La recherche envoie à **Adzuna** et **France Travail** les intitulés "
+                    "ci-dessous (celui de votre CV et, si besoin, des intitulés équivalents "
+                    "tirés de notre liste interne de métiers) et votre localisation. "
+                    "**Jooble** (siège en Ukraine) est désactivée par défaut : cochez-la "
+                    "ci-dessous pour l'interroger aussi ; elle ne reçoit que le premier "
+                    "intitulé. Chaque clic sur « Analyser cette offre » envoie le texte de "
+                    "votre CV (sans vos coordonnées) et celui de l'offre à Anthropic "
+                    "(États-Unis)."
+                )
+                sources_html = gr.HTML()
+                active_providers_checkbox = gr.CheckboxGroup(
+                    choices=[(f"{label} ({sub})", key) for key, (label, sub) in _PROVIDER_LABELS.items()],
+                    value=_default_active_providers(),
+                    label="Sources interrogées",
+                )
 
-            cv_context_md = gr.Markdown("⚠️ Uploadez votre CV en onglet 1 pour commencer.")
-            with gr.Row():
+            cv_context_md = gr.Markdown(_NO_CV_MD)
+            with gr.Row(equal_height=False):
                 with gr.Column(scale=2, min_width=280):
                     job_title_input = gr.Dropdown(
-                        label=(
-                            f"Intitulés recherchés ({MAX_SEARCH_TITLES} au plus) — retirez-en "
-                            "avec ×, ajoutez-en en tapant puis Entrée"
-                        ),
-                        info=(
-                            "Les intitulés équivalents ne sont interrogés que si le vôtre "
-                            "rapporte peu d'offres, ou peu d'offres proches de votre profil."
-                        ),
+                        label=f"Intitulés recherchés · {MAX_SEARCH_TITLES} max",
+                        info="Les équivalents ne sont interrogés que si nécessaire.",
                         choices=[],
                         value=[],
                         multiselect=True,
@@ -1621,26 +1703,32 @@ with gr.Blocks(
                         max_choices=MAX_SEARCH_TITLES,
                         elem_classes=["title-chips"],
                     )
+                    title_hint_md = gr.Markdown(
+                        f"✏️ {_NO_TITLE_MD} Tapez-le puis appuyez sur Entrée.",
+                        elem_classes=["upload-hint"],
+                        visible=False,  # on_titles_change
+                    )
                     suggest_titles_btn = gr.Button(
                         "✨ Proposer des intitulés équivalents",
                         size="sm",
                         elem_classes=["analyze-outline"],
+                        visible=False,  # on_titles_change
                     )
-                region_dropdown = gr.Dropdown(
-                    choices=FRANCE_REGIONS,
-                    label="Région (prioritaire si sélectionnée — remplace la localisation du CV)",
-                    value=None,
-                    scale=2,
-                )
-                search_btn = gr.Button(
-                    "🔍 Rechercher des offres correspondantes",
-                    variant="primary",
-                    interactive=False,
-                    scale=1,
-                )
-            search_query_md = gr.Markdown()
+                with gr.Column(scale=1, min_width=200):
+                    region_dropdown = gr.Dropdown(
+                        choices=FRANCE_REGIONS,
+                        label="Région",
+                        info="Remplace la ville lue sur votre CV.",
+                        value=None,
+                    )
+                    search_btn = gr.Button(
+                        "🔍 Rechercher des offres",
+                        variant="primary",
+                        interactive=False,
+                        elem_classes=["primary-cta"],
+                    )
+            search_summary = gr.HTML()
             search_status_md = gr.Markdown()
-            source_stats_md = gr.Markdown()
 
             with gr.Row():
                 source_filter_dropdown = gr.Dropdown(
@@ -1648,8 +1736,11 @@ with gr.Blocks(
                     value=_SOURCE_FILTER_ALL,
                     label="Filtrer par source",
                     scale=2,
+                    visible=False,  # shown with the results
                 )
-                salary_filter_checkbox = gr.Checkbox(label="Salaire connu uniquement", value=False, scale=1)
+                salary_filter_checkbox = gr.Checkbox(
+                    label="Salaire connu uniquement", value=False, scale=1, visible=False,
+                )
 
             job_slots = []
             for _ in range(MAX_JOB_RESULTS):
@@ -1690,12 +1781,20 @@ with gr.Blocks(
         stage_signal_html,
     ]
 
+    # Search controls once the tags are set (a CV without a title leaves them
+    # empty: no change event, hence the .then).
+    _titles_controls = dict(
+        fn=on_titles_change,
+        inputs=[job_title_input, parsed_cv_state],
+        outputs=[suggest_titles_btn, search_btn, title_hint_md],
+        show_progress="hidden",
+    )
     cv_input.upload(
         fn=on_cv_upload,
         inputs=[cv_input, vision_calls_state, consent_checkbox],
         outputs=_upload_outputs,
-    )
-    cv_input.clear(fn=on_cv_clear, outputs=_upload_outputs)
+    ).then(**_titles_controls)
+    cv_input.clear(fn=on_cv_clear, outputs=_upload_outputs).then(**_titles_controls)
 
     sector_override_dropdown.change(
         fn=on_sector_override,
@@ -1706,8 +1805,7 @@ with gr.Blocks(
     _search_outputs = [
         search_status_md,
         matches_state,
-        search_query_md,
-        source_stats_md,
+        search_summary,
         source_filter_dropdown,
         salary_filter_checkbox,
     ]
@@ -1728,6 +1826,7 @@ with gr.Blocks(
         outputs=_search_outputs,
     )
 
+    job_title_input.change(**_titles_controls)
     suggest_titles_btn.click(
         fn=on_suggest_titles,
         inputs=[job_title_input],
@@ -1737,7 +1836,7 @@ with gr.Blocks(
     consent_checkbox.change(
         fn=on_consent_change,
         inputs=[consent_checkbox],
-        outputs=[cv_input, *_upload_outputs, *_search_outputs],
+        outputs=[cv_input, upload_hint_md, *_upload_outputs, *_search_outputs],
     )
 
     _filter_outputs = []

@@ -211,7 +211,7 @@ Réutilise le CV déjà parsé. Pas de re-traitement PDF.
 | **France Travail** | Pôle Emploi officiel | OAuth2 client credentials (`FRANCE_TRAVAIL_CLIENT_ID` / `_SECRET`) |
 
 - Disponibilité affichée au chargement de la page : Adzuna **sans appel** (clés présentes et quota restant : chaque appel compte), France Travail par son jeton OAuth2, Jooble par sa clé.
-- **Intitulés recherchés** (lot 5, `src/services/title_expansion.py`, conception et mesures : `docs/lot5_elargissement_requetes.md`) : `target_title` découpé sur `,` `/` `-` `&` `ou` (2 intitulés au plus, la seconde partie gardée seulement si elle ressemble à un métier), puis jusqu'à 4 intitulés au total avec les **équivalents** du profil le plus proche **de l'intitulé** (`SectorDetector.nearest_profile_by_title`, similarité ≥ `TITLE_MATCH_MIN`) : alias du registre, français d'abord, anglais seulement pour l'informatique et le numérique, sigles de 2 lettres et alias qui incluent les mots d'un intitulé retenu écartés. UI : étiquettes modifiables, remplies au dépôt. À défaut d'intitulé, les 3 premières compétences.
+- **Intitulés recherchés** (lot 5, `src/services/title_expansion.py`, conception et mesures : `docs/lot5_elargissement_requetes.md`) : `target_title` découpé sur `,` `/` `-` `&` `ou` (2 intitulés au plus, la seconde partie gardée seulement si elle ressemble à un métier), puis jusqu'à 4 intitulés au total avec les **équivalents** du profil le plus proche **de l'intitulé** (`SectorDetector.nearest_profile_by_title`, similarité ≥ `TITLE_MATCH_MIN`) : alias du registre, français d'abord, anglais seulement pour l'informatique et le numérique, sigles de 2 lettres et alias qui incluent les mots d'un intitulé retenu écartés. UI : étiquettes modifiables, remplies au dépôt. Sans intitulé, l'UI ne lance pas de recherche (bouton désactivé, avec la raison) : seuls des intitulés partent vers les sites d'emploi. L'API `/find-jobs` garde le repli sur les 3 premières compétences.
 - **Élargissement adaptatif** (`QUERY_EXPANSION_MODE=adaptive`, défaut) : les intitulés du CV partent vers toutes les sources et leurs offres sont scorées ; les équivalents partent vers toutes les sources qui ont répondu si moins de `EXPANSION_MIN_STRONG_MATCHES` (10) offres sont des correspondances fortes (≥ 33,5), sinon seulement vers la source qui a renvoyé moins de 30 offres (une source en erreur ou hors quota n'est jamais élargie). Chaque offre n'est scorée qu'une fois. `always` : équivalents envoyés à chaque fois (comparaison). Informatique et numérique : une place réservée à l'intitulé anglais le plus courant du profil (« Machine Learning Engineer »). Jooble ne reçoit que le premier intitulé. Appels en parallèle (4 fils), réponses gardées une heure (`ResultCache`).
 - `RESULTS_PER_QUERY = 30` offres demandées par source et par requête (plafonds : Adzuna 50 par page, France Travail 150 par plage). Mesure : `benchmarks/measure_pagination.py` (au-delà de 30, la moyenne du top 10 ne progresse plus).
 - Localisation (`SearchLocation`, `job_providers/base.py`) : seule une localisation validée part. Adzuna et Jooble reçoivent `"59170 Croix"` (rayon 30 km), un département seul (`"Nord"`) ou la région ; France Travail le code INSEE de la commune (`commune` + `distance=30`), sinon `departement`, sinon `region`. Sans localisation validée : toute la France. Région manuelle prioritaire. France Travail : 204 = aucun résultat.
@@ -302,9 +302,9 @@ Réponse : `list[RankedJobMatch]` (job + scoring_result, triés par score décro
 
 ## Confidentialité
 
-Le texte affiché aux utilisateurs avant le dépôt est dans `src/ui/privacy_notice.py` : un résumé visible, le détail dans un accordéon. **Il décrit le comportement du code et doit être mis à jour avec lui.**
+Le texte affiché aux utilisateurs avant le dépôt est dans `src/ui/privacy_notice.py` : un premier niveau visible de trois points (« 🔒 Vos données » : PDF supprimé dès sa lecture et analyse effacée au plus tard une heure après la fermeture de la page ; ce que reçoit Claude ; seuls des intitulés et la ville ou la région partent vers les sites d'emploi), puis le détail dans l'accordéon « Détail : destinataires, durées, vos droits ». **Il décrit le comportement du code et doit être mis à jour avec lui.**
 
-**Consentement.** Le dépôt du CV est désactivé tant que la case d'information n'est pas cochée (elle ne l'est jamais par défaut). Les handlers vérifient aussi la case côté serveur : dépôt, recherche d'offres et feedback Claude. Décocher la case efface le CV, l'analyse et les offres de la session.
+**Consentement.** Case « J'accepte ce traitement, y compris l'envoi à Anthropic (États-Unis) et aux sites d'offres d'emploi », collée à la zone de dépôt. Le dépôt du CV est désactivé (grisé, avec une phrase) tant que la case n'est pas cochée (elle ne l'est jamais par défaut). Les handlers vérifient aussi la case côté serveur : dépôt, recherche d'offres et feedback Claude. Décocher la case efface le CV, l'analyse et les offres de la session.
 
 **Flux de données du Space :**
 
@@ -400,7 +400,7 @@ cp .env.example .env
 # (optionnel, local uniquement — jamais sur le Space, voir « Confidentialité ») VISION_LLM_ENABLED=true
 
 make install        # dépendances runtime
-make install-dev    # + pytest, fpdf2, reportlab (tests + benchmark)
+make install-dev    # + pytest, fpdf2, reportlab, playwright (tests, benchmark, captures)
 make run            # UI Gradio → http://localhost:7860
 make dev            # API FastAPI → http://localhost:8000/docs
 make test           # 439 tests, 0 skippé

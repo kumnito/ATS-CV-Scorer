@@ -269,6 +269,13 @@ def build_title_plan(
     return TitlePlan(primary, equivalents, profile_id, similarity)
 
 
+def can_suggest_titles(selected: list[str], cap: int = MAX_SEARCH_TITLES) -> bool:
+    """Suggesting equivalents can add something: one title to start from, and
+    a free place (UI: the suggestion button only shows then)."""
+    n = len([t for t in selected or [] if str(t).strip()])
+    return 0 < n < cap
+
+
 def plan_from_selection(
     selected: Iterable[str],
     known_equivalents: Iterable[str],

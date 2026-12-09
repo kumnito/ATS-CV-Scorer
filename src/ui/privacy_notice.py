@@ -8,31 +8,29 @@ comportement réel du code : il doit être mis à jour avec lui (README, section
 
 NOTICE_UPDATED = "9 décembre 2026"
 
-PRIVACY_SUMMARY_MD = """\
-### 🔒 Vos données — à lire avant de déposer votre CV
+# Premier niveau, toujours visible au-dessus du dépôt : trois phrases courtes,
+# exactes par rapport au code (relu le 2026-12-09) :
+# - PDF : transform_then_delete ; état de session effacé au plus tard une heure
+#   après la fermeture de la page (même durée que le détail) ;
+# - Claude : intitulé au dépôt si non_detecte (_generate_ai_criteria), texte
+#   pseudonymisé à chaque « Analyser cette offre » (pseudonymize_lines) ;
+# - sites d'emploi : intitulés (jamais de compétences : l'UI ne lance pas de
+#   recherche sans intitulé) et SearchLocation (commune, département ou région).
+PRIVACY_SUMMARY_TITLE = "🔒 Vos données"
 
-Votre CV sert uniquement à l'analyser, à chercher des offres correspondantes et, \
-si vous le demandez, à rédiger un conseil personnalisé par IA.
+PRIVACY_SUMMARY_MD = f"""\
+### {PRIVACY_SUMMARY_TITLE}
 
-- **Le fichier PDF est supprimé** dès que son texte est extrait. L'analyse reste \
-en mémoire le temps de votre session : rien n'est enregistré en base de données.
-- **Anthropic** (Anthropic Ireland Limited, traitement pouvant avoir lieu aux \
-États-Unis) reçoit le texte de votre CV, **coordonnées retirées avant l'envoi**, \
-seulement quand vous cliquez sur « Analyser cette offre ». Il reçoit aussi \
-l'intitulé de poste lu sur votre CV au dépôt, si le métier n'est pas reconnu. \
-Selon sa politique publiée, Anthropic supprime ces données sous 30 jours.
-- **Adzuna et France Travail** reçoivent les intitulés de poste recherchés \
-(celui que vous visez et, si besoin, jusqu'à 3 intitulés équivalents tirés de \
-notre liste interne de métiers, que vous pouvez retirer) et votre localisation \
-(commune, département ou région ; aucune si celle du CV n'est pas reconnue) \
-quand vous lancez une recherche d'offres. **Jooble** (siège en Ukraine) reçoit \
-le premier intitulé et la localisation, seulement si vous activez cette source : \
-elle est désactivée par défaut.
-
-Vous pouvez retirer votre consentement à tout moment en décochant la case : \
-l'analyse en cours est alors effacée. Détail des destinataires, des durées et \
-de vos droits ci-dessous.
+- Votre PDF est supprimé dès sa lecture. Votre analyse est effacée au plus tard \
+une heure après la fermeture de la page.
+- Claude (Anthropic) reçoit votre intitulé de poste si votre métier n'est pas \
+reconnu, et le texte de votre CV sans vos coordonnées seulement si vous demandez \
+un conseil.
+- Pour la recherche d'offres, seuls des intitulés de poste et votre ville (ou la \
+région choisie) sont transmis aux sites d'emploi.
 """
+
+PRIVACY_DETAILS_LABEL = "Détail : destinataires, durées, vos droits"
 
 PRIVACY_DETAILS_MD = f"""\
 **Responsable du traitement :** Kumnito PEN — contact : [kumnito@gmail.com](mailto:kumnito@gmail.com)
@@ -127,14 +125,16 @@ Ne déposez pas le CV d'une autre personne sans son accord.
 *Dernière mise à jour : {NOTICE_UPDATED}.*
 """
 
+# Consentement éclairé : la case suit le résumé et le détail (destinataires
+# nommés un à un, dont Hugging Face, Adzuna, France Travail et Jooble).
 CONSENT_LABEL = (
-    "J'ai lu ces informations et j'accepte que mon CV soit analysé, et que les données "
-    "décrites soient transmises à Anthropic Ireland Limited (traitement pouvant avoir lieu "
-    "aux États-Unis), Hugging Face, Adzuna et France Travail, ainsi qu'à Jooble si "
-    "j'active cette source."
+    "J'accepte ce traitement, y compris l'envoi à Anthropic (États-Unis) et aux "
+    "sites d'offres d'emploi."
 )
 
 CONSENT_REQUIRED_MD = (
-    "🔒 Cochez la case d'information sur les données (onglet « Analyse du CV ») "
+    "🔒 Cochez la case « J'accepte ce traitement » (onglet « Analyse du CV ») "
     "pour utiliser ce service."
 )
+
+UPLOAD_LOCKED_MD = "Cochez la case ci-dessus pour déposer votre CV."

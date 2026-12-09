@@ -69,14 +69,79 @@ def test_adzuna_provider_check_availability_success():
     assert latency_ms >= 0.0
 
 
-def test_adzuna_provider_check_availability_http_error():
-    provider = AdzunaProvider(
-        app_id="id", app_key="key", client=_client_with_payload({}, status_code=500)
-    )
+def _counting_client(payload: dict, status_code: int = 200):
+    calls: list[httpx.Request] = []
 
-    available, _ = provider.check_availability()
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(status_code, json=payload)
 
-    assert available is False
+    return httpx.Client(transport=httpx.MockTransport(handler)), calls
+
+
+def _quota(tmp_path, daily=2, monthly=100):
+    from src.core.call_quota import CallQuota
+
+    return CallQuota(daily, monthly, tmp_path / "adzuna_quota.json")
+
+
+def test_adzuna_check_availability_sends_no_request(tmp_path):
+    # Each Adzuna call counts against the monthly quota, and the check ran on
+    # every page load (lot 5): configured + within quota, no request.
+    client, calls = _counting_client(_SAMPLE_PAYLOAD)
+    provider = AdzunaProvider(app_id="id", app_key="key", client=client, quota=_quota(tmp_path))
+
+    assert provider.check_availability() == (True, 0.0)
+    assert calls == []
+
+
+def test_adzuna_check_availability_false_when_quota_exhausted(tmp_path):
+    quota = _quota(tmp_path, daily=1)
+    quota.check_and_increment()
+    provider = AdzunaProvider(app_id="id", app_key="key", quota=quota)
+
+    assert provider.check_availability() == (False, 0.0)
+
+
+def test_adzuna_quota_reached_skips_the_request(tmp_path, caplog):
+    from src.services.job_providers.base import QuotaExhausted
+
+    client, calls = _counting_client(_SAMPLE_PAYLOAD)
+    provider = AdzunaProvider(app_id="id", app_key="key", client=client, quota=_quota(tmp_path, daily=1))
+
+    assert len(provider.fetch(query="ML Engineer")) == 1
+    with caplog.at_level("WARNING"):
+        try:
+            provider.fetch(query="ML Engineer")
+            raise AssertionError("QuotaExhausted expected")
+        except QuotaExhausted:
+            pass
+    assert len(calls) == 1
+    assert "quota" in caplog.text.lower()
+    # search() keeps its contract: no error, no offer.
+    assert provider.search(query="ML Engineer") == []
+
+
+def test_adzuna_failed_call_still_counts_against_the_quota(tmp_path):
+    # A 503 may count on Adzuna's side: never given back.
+    client, _ = _counting_client({}, status_code=503)
+    quota = _quota(tmp_path, daily=5)
+    provider = AdzunaProvider(app_id="id", app_key="key", client=client, quota=quota)
+
+    assert provider.search(query="ML Engineer") == []
+    assert quota.remaining()[0] == 4
+
+
+def test_provider_fetch_raises_on_http_error_search_returns_empty():
+    from src.services.job_providers.base import ProviderError
+
+    provider = AdzunaProvider(app_id="id", app_key="key", client=_client_with_payload({}, status_code=503))
+    try:
+        provider.fetch(query="ML Engineer")
+        raise AssertionError("ProviderError expected")
+    except ProviderError:
+        pass
+    assert provider.search(query="ML Engineer") == []
 
 
 _JOOBLE_PAYLOAD = {
@@ -594,3 +659,112 @@ def test_jooble_opt_in_through_settings():
 def test_france_travail_active_when_configured():
     cfg = _settings(france_travail_client_id="id", france_travail_client_secret="secret")
     assert default_active_providers(cfg) == ["adzuna", "france_travail"]
+
+
+# ---------------------------------------------------------------------------
+# search_many : appels parallèles, statuts, cache d'une heure (lot 5)
+# ---------------------------------------------------------------------------
+
+
+class _FetchProvider:
+    def __init__(self, name, n=1, error=None):
+        self.name, self.color, self.n, self.error = name, "#000", n, error
+        self.calls: list[str] = []
+
+    def check_availability(self):
+        return True, 0.0
+
+    def fetch(self, query, location=None, max_results=20, distance=None):
+        self.calls.append(query)
+        if self.error:
+            raise self.error
+        return [_listing(f"https://example.com/{self.name}/{query}/{i}", self.name) for i in range(self.n)]
+
+
+def test_search_many_keeps_call_order_and_statuses():
+    from src.services.job_providers.base import ProviderError, QuotaExhausted
+
+    providers = [
+        _FetchProvider("adzuna", error=QuotaExhausted("adzuna")),
+        _FetchProvider("france_travail", n=2),
+        _FetchProvider("jooble", error=ProviderError("jooble")),
+    ]
+    orchestrator = JobSearchOrchestrator(providers)
+    calls = [("A", "adzuna"), ("A", "france_travail"), ("A", "jooble"), ("B", "france_travail"), ("A", "nope")]
+
+    outcomes = orchestrator.search_many(calls, location=None)
+
+    assert [(o.query, o.provider, o.status) for o in outcomes] == [
+        ("A", "adzuna", "quota"), ("A", "france_travail", "ok"), ("A", "jooble", "error"),
+        ("B", "france_travail", "ok"), ("A", "nope", "error"),
+    ]
+    assert len(outcomes[1].listings) == 2
+
+
+def test_search_many_answers_the_same_search_from_the_cache_within_the_hour():
+    from src.services.job_providers.base import SearchLocation
+    from src.services.job_providers.orchestrator import ResultCache
+
+    now = [0.0]
+    provider = _FetchProvider("adzuna")
+    orchestrator = JobSearchOrchestrator([provider], cache=ResultCache(ttl=3600, clock=lambda: now[0]))
+    place = SearchLocation(label="59170 Croix", insee_code="59163")
+
+    first = orchestrator.search_many([("Data Analyst", "adzuna")], location=place, distance=30)
+    again = orchestrator.search_many([("data  analyst", "adzuna")], location=place, distance=30)
+    elsewhere = orchestrator.search_many([("Data Analyst", "adzuna")], location=None)
+    now[0] = 3601
+    expired = orchestrator.search_many([("Data Analyst", "adzuna")], location=place, distance=30)
+
+    assert [first[0].status, again[0].status, elsewhere[0].status, expired[0].status] == [
+        "ok", "cached", "ok", "ok"]
+    assert len(provider.calls) == 3
+    assert again[0].listings == first[0].listings
+
+
+def test_search_many_does_not_cache_errors():
+    from src.services.job_providers.base import ProviderError
+
+    provider = _FetchProvider("adzuna", error=ProviderError("adzuna"))
+    orchestrator = JobSearchOrchestrator([provider])
+    orchestrator.search_many([("X", "adzuna")])
+    orchestrator.search_many([("X", "adzuna")])
+    assert len(provider.calls) == 2
+
+
+def test_result_cache_keys_hold_no_title_or_location_in_clear():
+    from src.services.job_providers.base import SearchLocation
+    from src.services.job_providers.orchestrator import ResultCache
+
+    key = ResultCache.key("adzuna", "Lucien Marvaldi", SearchLocation(label="59170 Croix"), 30, 30)
+    assert len(key) == 64 and "Lucien" not in key and "Croix" not in key
+
+
+def test_result_cache_evicts_oldest_beyond_its_size():
+    from src.services.job_providers.orchestrator import ResultCache
+
+    cache = ResultCache(max_entries=2)
+    for k in ("a", "b", "c"):
+        cache.put(k, [])
+    assert cache.get("a") is None and cache.get("b") == [] and cache.get("c") == []
+
+
+def test_search_many_runs_calls_in_parallel():
+    import threading
+    import time as _time
+
+    active, peak, lock = [0], [0], threading.Lock()
+
+    class _Slow(_FetchProvider):
+        def fetch(self, query, **kwargs):
+            with lock:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            _time.sleep(0.05)
+            with lock:
+                active[0] -= 1
+            return []
+
+    orchestrator = JobSearchOrchestrator([_Slow("adzuna"), _Slow("france_travail")])
+    orchestrator.search_many([(q, p) for q in "ABCD" for p in ("adzuna", "france_travail")])
+    assert peak[0] > 1

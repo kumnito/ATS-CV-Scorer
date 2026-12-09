@@ -9,6 +9,7 @@ from src.core.schemas import JobListing
 from src.services.job_providers.base import (
     JobProvider,
     LocationArg,
+    ProviderError,
     SearchLocation,
     describe_http_error,
 )
@@ -62,7 +63,7 @@ class FranceTravailProvider(JobProvider):
             return False, 0.0
         return True, latency_ms
 
-    def search(
+    def fetch(
         self,
         query: str,
         location: LocationArg = None,
@@ -71,14 +72,14 @@ class FranceTravailProvider(JobProvider):
     ) -> list[JobListing]:
         if not self.client_id or not self.client_secret:
             logger.warning("France Travail credentials missing — skipping job search.")
-            return []
+            raise ProviderError("france_travail: credentials missing")
         if not query.strip():
             return []
 
         token = self._token_manager.get_token()
         if token is None:
             logger.warning("France Travail: unable to obtain an OAuth2 token — skipping job search.")
-            return []
+            raise ProviderError("france_travail: no token")
 
         size = max(1, min(max_results, MAX_RANGE))
         params: dict = {"motsCles": query, "range": f"0-{size - 1}"}
@@ -104,14 +105,14 @@ class FranceTravailProvider(JobProvider):
                     len(query),
                     describe_http_error(exc),
                 )
-            return []
+            raise ProviderError("france_travail") from exc
         except httpx.HTTPError as exc:
             logger.warning(
                 "France Travail search failed (query of %d chars): %s",
                 len(query),
                 describe_http_error(exc),
             )
-            return []
+            raise ProviderError("france_travail") from exc
 
         if response.status_code == 204:  # no offer matches: not an error
             return []

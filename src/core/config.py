@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     adzuna_id: str = ""
     adzuna_api_key: str = ""
     adzuna_country: str = "fr"
+    # Adzuna Trial Access: 1 500 calls per month. 10 % margin for local use
+    # with the same key, spread evenly over the month (src/core/call_quota.py).
+    adzuna_daily_call_limit: int = 45
+    adzuna_monthly_call_limit: int = 1350
 
     jooble_api_key: str = ""
     # Jooble (head office in Ukraine) is opt-in: unchecked in "Sources actives"
@@ -30,6 +34,11 @@ class Settings(BaseSettings):
 
     france_travail_client_id: str = ""
     france_travail_client_secret: str = ""
+
+    # Equivalent job titles (src/services/title_expansion.py): "adaptive" sends
+    # them only to the sources that returned fewer than RESULTS_PER_QUERY offers
+    # for the title itself; "always" sends them every time (comparison only).
+    query_expansion_mode: str = "adaptive"
 
 
 settings = Settings()

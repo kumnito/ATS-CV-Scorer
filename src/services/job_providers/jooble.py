@@ -8,6 +8,7 @@ from src.core.schemas import JobListing
 from src.services.job_providers.base import (
     JobProvider,
     LocationArg,
+    ProviderError,
     SearchLocation,
     describe_http_error,
 )
@@ -37,7 +38,7 @@ class JoobleProvider(JobProvider):
         # Jooble has no dedicated health endpoint — availability is whether a key is configured.
         return bool(self.api_key), 0.0
 
-    def search(
+    def fetch(
         self,
         query: str,
         location: LocationArg = None,
@@ -46,7 +47,7 @@ class JoobleProvider(JobProvider):
     ) -> list[JobListing]:
         if not self.api_key:
             logger.warning("Jooble API key missing — skipping job search.")
-            return []
+            raise ProviderError("jooble: api key missing")
         if not query.strip():
             return []
 
@@ -66,7 +67,7 @@ class JoobleProvider(JobProvider):
             logger.warning(
                 "Jooble search failed (query of %d chars): %s", len(query), describe_http_error(exc)
             )
-            return []
+            raise ProviderError("jooble") from exc
 
         jobs = response.json().get("jobs", [])
         return [_to_job_listing(item) for item in jobs[:max_results]]

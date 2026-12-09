@@ -64,6 +64,18 @@ def describe_http_error(exc: Exception) -> str:
     return type(exc).__name__
 
 
+class ProviderError(Exception):
+    """A source could not answer (HTTP error, missing credentials, no token).
+
+    Already logged by the provider (status code only); distinct from an empty
+    answer, which is a valid result.
+    """
+
+
+class QuotaExhausted(ProviderError):
+    """The local call quota of the source is reached: no request was sent."""
+
+
 class JobProvider(ABC):
     """Common interface for job-listing sources (Adzuna, Jooble, France Travail, ...)."""
 
@@ -76,6 +88,16 @@ class JobProvider(ABC):
         ...
 
     @abstractmethod
+    def fetch(
+        self,
+        query: str,
+        location: LocationArg = None,
+        max_results: int = 20,
+        distance: Optional[int] = None,
+    ) -> list[JobListing]:
+        """Offers for `query`; raises ProviderError when the source cannot answer."""
+        ...
+
     def search(
         self,
         query: str,
@@ -83,4 +105,8 @@ class JobProvider(ABC):
         max_results: int = 20,
         distance: Optional[int] = None,
     ) -> list[JobListing]:
-        ...
+        """Like fetch, but an unavailable source gives an empty list."""
+        try:
+            return self.fetch(query, location=location, max_results=max_results, distance=distance)
+        except ProviderError:
+            return []

@@ -543,3 +543,75 @@ def test_provider_log_writes_numbers_only(caplog, mode):
     assert "job_matcher | providers:" in logged
     for title in ("AI Engineer", "ingénieur", "Croix", "59170"):
         assert title not in logged
+
+
+
+# ── élargissement fondé sur la pertinence ───────────────────────────────────
+
+class _WeakScorer(_FakeScorer):
+    """Every offer weak (10): no strong match. Records the size of each batch."""
+
+    def __init__(self):
+        self.batches: list[int] = []
+
+    def score_many(self, parsed_cv, descriptions, cv_embedding=None, company_names=None):
+        self.batches.append(len(descriptions))
+        return [ScoringResult(overall_score=10.0, breakdown=_BREAKDOWN) for _ in descriptions]
+
+
+def _run_scored(search, scorer, plan=_PLAN, **kwargs):
+    return find_matching_jobs(
+        _parsed_cv(job_title="AI Engineer"), search, scorer,
+        title_plan=plan, expansion_mode=EXPANSION_ADAPTIVE, **kwargs,
+    )
+
+
+def test_adaptive_expands_every_source_when_few_strong_matches():
+    # Both sources full (30 + 30) but no strong match: equivalents go to both.
+    search = _ScriptedSearch({("AI Engineer", "adzuna"): 30, ("AI Engineer", "france_travail"): 30})
+    scorer = _WeakScorer()
+    result = _run_scored(search, scorer)
+    assert set(search.batches[1]) == {(t, p) for t in _PLAN.equivalents for p in ("adzuna", "france_travail")}
+    assert result.expanded and result.expansion_reason == "few_strong"
+    assert result.strong_before_expansion == 0
+    # The equivalents bring no offer here: nothing more to score.
+    assert scorer.batches == [60]
+
+
+def test_adaptive_stays_when_enough_strong_matches_and_sources_full():
+    search = _ScriptedSearch({("AI Engineer", "adzuna"): 30, ("AI Engineer", "france_travail"): 30})
+    result = _run_scored(search, _FakeScorer())  # every offer strong (90)
+    assert len(search.batches) == 1
+    assert result.expanded is False and result.strong_before_expansion == 60
+
+
+def test_strong_match_threshold_is_a_setting(monkeypatch):
+    from src.services import job_matcher
+
+    search = _ScriptedSearch({("AI Engineer", "adzuna"): 30, ("AI Engineer", "france_travail"): 30})
+    monkeypatch.setattr(job_matcher.settings, "expansion_min_strong_matches", 61)
+    result = _run_scored(search, _FakeScorer())  # 60 strong < 61
+    assert result.expansion_reason == "few_strong"
+
+
+def test_few_strong_never_expands_a_source_in_error_or_over_quota():
+    search = _ScriptedSearch({("AI Engineer", "adzuna"): "error", ("AI Engineer", "france_travail"): 30})
+    result = _run_scored(search, _WeakScorer())
+    assert {p for _, p in search.batches[1]} == {"france_travail"}
+    assert result.expansion_reason == "few_strong"
+
+
+def test_short_source_reason_when_strong_matches_are_enough():
+    search = _ScriptedSearch({("AI Engineer", "adzuna"): 30, ("AI Engineer", "france_travail"): 3})
+    result = _run_scored(search, _FakeScorer())
+    assert result.expansion_reason == "short_source"
+    assert {p for _, p in search.batches[1]} == {"france_travail"}
+
+
+def test_offers_are_scored_once_across_waves():
+    search = _ScriptedSearch({("AI Engineer", "adzuna"): 5, ("ingénieur IA", "adzuna"): 4},
+                             providers=("adzuna",))
+    scorer = _WeakScorer()
+    result = _run_scored(search, scorer)
+    assert scorer.batches == [5, 4]
+    assert len(result.matches) == 9

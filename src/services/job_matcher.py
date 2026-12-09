@@ -17,7 +17,7 @@ from src.services.job_providers.orchestrator import (
     STATUS_QUOTA,
     QueryOutcome,
 )
-from src.services.semantic_scorer import MATCH_SCORE_MIN, SemanticScorer
+from src.services.semantic_scorer import MATCH_SCORE_GOOD, MATCH_SCORE_MIN, SemanticScorer
 from src.services.title_expansion import (
     TitlePlan,
     _trim_title_for_query,  # noqa: F401 — re-exported (tests, benchmarks)
@@ -49,11 +49,17 @@ _MIN_SCORE_THRESHOLD = MATCH_SCORE_MIN
 # a "few results" warning inviting the user to broaden their search.
 _FEW_RESULTS_THRESHOLD = 3
 
-# Equivalent titles (lot 5): "adaptive" sends them only to the sources that
-# returned fewer than max_results offers for a primary title; "always" sends
-# them to every source (kept to compare in the recette).
+# Equivalent titles (lot 5): "adaptive" sends them when a source returned
+# fewer than max_results offers for a primary title (to that source), or when
+# the primary titles gave fewer than settings.expansion_min_strong_matches
+# strong matches (to every source that answered); "always" sends them to
+# every source (kept to compare in the recette).
 EXPANSION_ADAPTIVE = "adaptive"
 EXPANSION_ALWAYS = "always"
+# JobSearchResult.expansion_reason values
+REASON_SHORT_SOURCE = "short_source"   # a source returned fewer than max_results
+REASON_FEW_STRONG = "few_strong"       # fewer strong matches than the setting
+REASON_ALWAYS = "always"
 
 # Jooble (opt-in, ~500 calls per key in all) only receives the first title.
 _FIRST_TITLE_ONLY = {"jooble"}
@@ -76,6 +82,8 @@ class JobSearchResult:
     error_calls: dict[str, int] = field(default_factory=dict)    # calls that failed, per source
     quota_skipped: list[str] = field(default_factory=list)       # sources over their quota
     expanded: bool = False                                        # equivalents were sent
+    expansion_reason: Optional[str] = None                        # REASON_* when expanded
+    strong_before_expansion: Optional[int] = None                 # strong matches of the primary titles
     providers_ms: float = 0.0                                     # network phase duration
 
 
@@ -162,89 +170,114 @@ def find_matching_jobs(
     """Search the sources with the titles of `title_plan` and rank the offers.
 
     Without a plan: the primary titles of the CV, no equivalent. Primary
-    titles go to every active source (Jooble: the first one only). Equivalents
-    go, in "adaptive" mode, only to the sources that returned fewer than
-    `max_results` offers for a primary title; in "always" mode to all.
+    titles go to every active source (Jooble: the first one only). In
+    "adaptive" mode, the offers of the primary titles are scored first; the
+    equivalents then go to every source that answered when fewer than
+    `settings.expansion_min_strong_matches` offers are strong matches
+    (>= MATCH_SCORE_GOOD), else only to the sources that returned fewer than
+    `max_results` offers for a primary title. A source in error or over its
+    quota is never expanded. In "always" mode they go to every source.
     """
     plan = title_plan if title_plan is not None else TitlePlan(primary=_primary_titles(parsed_cv))
     if not plan.primary:
         return JobSearchResult(matches=[], queries_used=[], location_used=None)
     mode = expansion_mode or settings.query_expansion_mode
+    min_strong = settings.expansion_min_strong_matches
 
     location, distance = _search_location(parsed_cv, region)
     providers = list(active_providers) if active_providers is not None else list(job_search.provider_names)
     first = plan.primary[0]
+    expandable = [p for p in providers if p not in _FIRST_TITLE_ONLY]
+    if cv_embedding is None:
+        cv_embedding = scorer.encode_cv(parsed_cv.raw_text)
 
     def run(calls: list[tuple[str, str]]) -> list[QueryOutcome]:
         if not calls:
             return []
         return job_search.search_many(calls, location=location, distance=distance, max_results=max_results)
 
-    t_net = time.perf_counter()
-    expandable = [p for p in providers if p not in _FIRST_TITLE_ONLY]
-    if mode == EXPANSION_ALWAYS:
-        outcomes = run(_calls(plan.all, providers, first))
-        targets = expandable if plan.equivalents else []
-    else:
-        outcomes = run(_calls(plan.primary, providers, first))
-        targets = [p for p in _short_sources(outcomes, max_results) if p in expandable]
-        if plan.equivalents and targets:
-            outcomes += run(_calls(plan.equivalents, targets, first))
-    providers_ms = (time.perf_counter() - t_net) * 1000
-    expanded = bool(plan.equivalents and targets)
-
-    # Merge in plan order (title, then source), whatever order the calls ended in.
-    by_call = {(o.query, o.provider): o for o in outcomes}
+    # Offers merged in plan order (title, then source) and scored by batches:
+    # an offer is scored once, whichever wave brought it.
+    by_call: dict[tuple[str, str], QueryOutcome] = {}
     seen_urls: set[str] = set()
-    all_listings = []
-    title_counts: list[tuple[str, Optional[int]]] = []
-    total_listings_seen = 0
-    for title in plan.all:
-        sent = [by_call[(title, p)] for p in providers if (title, p) in by_call]
-        if not sent:
-            title_counts.append((title, None))
-            continue
-        new = 0
-        for outcome in sent:
-            total_listings_seen += len(outcome.listings)
-            for listing in outcome.listings:
-                if listing.url not in seen_urls:
-                    seen_urls.add(listing.url)
-                    all_listings.append(listing)
-                    new += 1
-        title_counts.append((title, new))
-    duplicates_removed = total_listings_seen - len(all_listings)
-    queries_used = [t for t, n in title_counts if n is not None]
+    all_listings: list = []
+    scoring_results: list = []
+    title_counts: dict[str, Optional[int]] = {}
+    totals = {"seen": 0, "net_ms": 0.0, "score_ms": 0.0, "chars": 0}
+
+    def fetch_and_score(titles: list[str], calls: list[tuple[str, str]]) -> None:
+        t0 = time.perf_counter()
+        for outcome in run(calls):
+            by_call[(outcome.query, outcome.provider)] = outcome
+        totals["net_ms"] += (time.perf_counter() - t0) * 1000
+        batch = []
+        for title in titles:
+            sent = [by_call[(title, p)] for p in providers if (title, p) in by_call]
+            if not sent:
+                continue
+            new = 0
+            for outcome in sent:
+                totals["seen"] += len(outcome.listings)
+                for listing in outcome.listings:
+                    if listing.url not in seen_urls:
+                        seen_urls.add(listing.url)
+                        batch.append(listing)
+                        new += 1
+            title_counts[title] = new
+        t1 = time.perf_counter()
+        results = scorer.score_many(
+            parsed_cv,
+            [listing.description for listing in batch],
+            cv_embedding=cv_embedding,
+            company_names=[listing.company for listing in batch],
+        ) if batch else []
+        totals["score_ms"] += (time.perf_counter() - t1) * 1000
+        totals["chars"] += sum(len(listing.description) for listing in batch)
+        all_listings.extend(batch)
+        scoring_results.extend(results)
+
+    reason: Optional[str] = None
+    strong_before: Optional[int] = None
+    if mode == EXPANSION_ALWAYS:
+        fetch_and_score(plan.all, _calls(plan.all, providers, first))
+        reason = REASON_ALWAYS if plan.equivalents and expandable else None
+    else:
+        fetch_and_score(plan.primary, _calls(plan.primary, providers, first))
+        if plan.equivalents:
+            wave1 = list(by_call.values())
+            targets = [p for p in _short_sources(wave1, max_results) if p in expandable]
+            reason = REASON_SHORT_SOURCE if targets else None
+            strong_before = sum(r.overall_score >= MATCH_SCORE_GOOD for r in scoring_results)
+            if strong_before < min_strong:
+                answered = {o.provider for o in wave1 if o.answered}
+                targets = [p for p in expandable if p in answered]
+                reason = REASON_FEW_STRONG if targets else None
+            if targets:
+                fetch_and_score(plan.equivalents, _calls(plan.equivalents, targets, first))
+    expanded = reason is not None
+
+    outcomes = list(by_call.values())
+    title_counts_list = [(t, title_counts.get(t)) for t in plan.all]
+    duplicates_removed = totals["seen"] - len(all_listings)
+    queries_used = [t for t, n in title_counts_list if n is not None]
     provider_calls = dict(Counter(o.provider for o in outcomes if o.status not in (STATUS_CACHED, STATUS_QUOTA)))
     cached_calls = sum(o.status == STATUS_CACHED for o in outcomes)
     error_calls = dict(Counter(o.provider for o in outcomes if o.status == STATUS_ERROR))
     quota_skipped = sorted({o.provider for o in outcomes if o.status == STATUS_QUOTA})
+    providers_ms = totals["net_ms"]
 
     # Numbers only: never a title, a location or an offer (RGPD recette 2026-12-08).
     logger.info(
-        "job_matcher | providers: mode=%s titles=%d+%d sent=%d expanded=%s calls=%s "
-        "errors=%s cached=%d quota_skipped=%s in %.0f ms",
-        mode, len(plan.primary), len(plan.equivalents), len(queries_used), expanded,
-        provider_calls, error_calls, cached_calls, quota_skipped, providers_ms,
-    )
-
-    # Score all unique listings in a single batch encoding pass
-    if cv_embedding is None:
-        cv_embedding = scorer.encode_cv(parsed_cv.raw_text)
-    t0 = time.perf_counter()
-    scoring_results = scorer.score_many(
-        parsed_cv,
-        [listing.description for listing in all_listings],
-        cv_embedding=cv_embedding,
-        company_names=[listing.company for listing in all_listings],
+        "job_matcher | providers: mode=%s titles=%d+%d sent=%d expanded=%s reason=%s "
+        "strong_before=%s calls=%s errors=%s cached=%d quota_skipped=%s in %.0f ms",
+        mode, len(plan.primary), len(plan.equivalents), len(queries_used), expanded, reason,
+        strong_before, provider_calls, error_calls, cached_calls, quota_skipped, providers_ms,
     )
     # Offers are encoded by 254-token chunks since lot 3: track the real cost
     # on the Space (cpu-basic) from its logs.
     logger.info(
         "job_matcher | score_many: %d offers (%d chars) in %.0f ms",
-        len(all_listings),
-        sum(len(listing.description) for listing in all_listings),
-        (time.perf_counter() - t0) * 1000,
+        len(all_listings), totals["chars"], totals["score_ms"],
     )
     scored = [
         RankedJobMatch(job=listing, scoring_result=result)
@@ -267,11 +300,13 @@ def find_matching_jobs(
         few_results=few_results,
         source_counts=source_counts,
         duplicates_removed=duplicates_removed,
-        title_counts=title_counts,
+        title_counts=title_counts_list,
         provider_calls=provider_calls,
         cached_calls=cached_calls,
         error_calls=error_calls,
         quota_skipped=quota_skipped,
         expanded=expanded,
+        expansion_reason=reason,
+        strong_before_expansion=strong_before,
         providers_ms=providers_ms,
     )

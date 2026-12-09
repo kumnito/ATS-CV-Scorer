@@ -164,3 +164,35 @@ def test_nearest_profile_by_title(detector, title, profile_id):
 
 def test_nearest_profile_by_title_empty(detector):
     assert detector.nearest_profile_by_title("  ") == (None, 0.0)
+
+
+# ── un intitulé anglais garanti pour l'informatique et le numérique ─────────
+
+def test_it_jobs_keep_one_place_for_their_most_common_english_title():
+    plan = build_title_plan("AI Engineer", _nearest("ml_engineer"))
+    assert plan.all == ["AI Engineer", "ingénieur IA", "ingénieur machine learning",
+                        "Machine Learning Engineer"]
+
+
+def test_french_title_gets_the_english_anchor_last():
+    plan = build_title_plan("Analyste de données", _nearest("data_analyst"))
+    assert plan.equivalents[-1] == "Data Analyst"
+    assert all(not is_english(t) for t in plan.equivalents[:-1])
+
+
+def test_no_extra_english_title_when_the_cv_title_is_the_anchor():
+    plan = build_title_plan("Data Analyst", _nearest("data_analyst"))
+    assert plan.equivalents == ["analyste de données", "analyste BI", "chargé d'études statistiques"]
+
+
+def test_anchor_kept_with_a_single_free_place():
+    eq = equivalent_titles(["AI Engineer", "Data Scientist"], ALL_PROFILES["ml_engineer"], slots=1)
+    assert eq == ["Machine Learning Engineer"]
+
+
+def test_no_english_anchor_outside_it_and_digital():
+    from src.services.title_expansion import english_anchor
+
+    assert english_anchor(ALL_PROFILES["infirmier"]) is None
+    assert english_anchor(ALL_PROFILES["devops"]) == "DevOps engineer"
+    assert english_anchor(ALL_PROFILES["ml_engineer"]) == "Machine Learning Engineer"

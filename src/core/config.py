@@ -36,9 +36,13 @@ class Settings(BaseSettings):
     france_travail_client_secret: str = ""
 
     # Equivalent job titles (src/services/title_expansion.py): "adaptive" sends
-    # them only to the sources that returned fewer than RESULTS_PER_QUERY offers
-    # for the title itself; "always" sends them every time (comparison only).
+    # them to a source that returned fewer than RESULTS_PER_QUERY offers for the
+    # title itself, or to all when there are few strong matches (below);
+    # "always" sends them every time (comparison only).
     query_expansion_mode: str = "adaptive"
+    # Adaptive mode also expands, to every source, when the title(s) of the CV
+    # give fewer strong matches (score >= MATCH_SCORE_GOOD) than this.
+    expansion_min_strong_matches: int = 10
 
 
 settings = Settings()

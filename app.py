@@ -1317,7 +1317,7 @@ def _titles_display(result) -> str:
     parts = []
     for title, count in result.title_counts:
         if count is None:
-            parts.append(f"*{title}* (non interrogé : assez d'offres)")
+            parts.append(f"*{title}* (non interrogé : assez d'offres proches de votre profil)")
         else:
             parts.append(f"**{title}** ({count} offre{'s' if count > 1 else ''})")
     return " · ".join(parts)
@@ -1612,7 +1612,7 @@ with gr.Blocks(
                         ),
                         info=(
                             "Les intitulés équivalents ne sont interrogés que si le vôtre "
-                            "rapporte peu d'offres."
+                            "rapporte peu d'offres, ou peu d'offres proches de votre profil."
                         ),
                         choices=[],
                         value=[],

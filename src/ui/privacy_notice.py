@@ -64,7 +64,8 @@ est celui que vous visez, lu dans l'en-tête de votre CV (à défaut, votre post
 actuel), jamais un ancien poste. Jusqu'à 3 intitulés équivalents peuvent s'y \
 ajouter : ils viennent de notre liste interne de métiers (par exemple « Ingénieur \
 IA » pour « AI Engineer »), pas de votre CV, et ne sont envoyés que si le premier \
-intitulé rapporte peu d'offres. Tous s'affichent en étiquettes : vous pouvez en \
+intitulé rapporte peu d'offres, ou peu d'offres proches de votre profil (calcul \
+fait sur le serveur, rien de plus n'est transmis). Tous s'affichent en étiquettes : vous pouvez en \
 retirer ou en ajouter avant la recherche. La \
 localisation n'est envoyée que si elle est reconnue dans la liste officielle \
 des communes françaises (code postal, numéro de département ou commune) et ne \

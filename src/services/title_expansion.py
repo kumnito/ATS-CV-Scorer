@@ -188,7 +188,18 @@ def _usable(alias: str) -> bool:
     return len(alias.replace(" ", "")) > 2
 
 
-def equivalent_titles(primary: list[str], profile: SectorProfile) -> list[str]:
+def english_anchor(profile: SectorProfile) -> Optional[str]:
+    """Most common English title of an IT and digital profile: its job title
+    when English ("Machine Learning Engineer"), else its first English alias
+    ("DevOps engineer"). None for other sectors."""
+    if profile.sector not in _ENGLISH_SECTORS:
+        return None
+    return next((a for a in (profile.job_title, *profile.aliases) if is_english(a)), None)
+
+
+def equivalent_titles(
+    primary: list[str], profile: SectorProfile, slots: Optional[int] = None
+) -> list[str]:
     """Aliases of `profile` worth searching besides `primary`, in search order.
 
     Registry order, French first, then English for IT and digital jobs only.
@@ -196,20 +207,45 @@ def equivalent_titles(primary: list[str], profile: SectorProfile) -> list[str]:
     words include those of a title already kept ("comptable général" ⊇
     "comptable": the sources combine words with AND, so it would only return
     a subset of the offers already found).
+
+    IT and digital jobs keep one place for their most common English title
+    (english_anchor) unless a primary title already is it: "AI Engineer" gets
+    "Machine Learning Engineer" (+43 offers in France, lot 5 recette). With
+    `slots`, at most that many titles, French first, the anchor last.
     """
-    allow_english = profile.sector in _ENGLISH_SECTORS
+    seen = [words(t) for t in primary]
+
+    def usable(alias: str) -> bool:
+        w = words(alias)
+        return bool(w) and _usable(alias) and not any(w >= s for s in seen)
+
+    anchor = english_anchor(profile)
+    if anchor is not None and usable(anchor):
+        seen.append(words(anchor))
+    else:
+        anchor = None
     candidates = [profile.job_title, *profile.aliases]
     french = [a for a in candidates if not is_english(a)]
-    english = [a for a in candidates if is_english(a)] if allow_english else []
-    kept: list[str] = []
-    seen = [words(t) for t in primary]
-    for alias in [*french, *english]:
-        w = words(alias)
-        if not w or not _usable(alias) or any(w >= s for s in seen):
-            continue
-        kept.append(alias)
-        seen.append(w)
-    return kept
+    english = (
+        [a for a in candidates if is_english(a) and a != anchor]
+        if profile.sector in _ENGLISH_SECTORS
+        else []
+    )
+    kept_fr: list[str] = []
+    kept_en: list[str] = []
+    for alias, kept in [*((a, kept_fr) for a in french), *((a, kept_en) for a in english)]:
+        if usable(alias):
+            kept.append(alias)
+            seen.append(words(alias))
+    if anchor is None:
+        ordered = [*kept_fr, *kept_en]
+        return ordered if slots is None else ordered[: max(0, slots)]
+    if slots is None:
+        return [*kept_fr, anchor, *kept_en]
+    if slots <= 0:
+        return []
+    french_part = kept_fr[: slots - 1]
+    return [*french_part, anchor, *kept_en][:slots]
 
 
 def build_title_plan(
@@ -229,7 +265,7 @@ def build_title_plan(
     profile = ALL_PROFILES.get(profile_id or "")
     if profile is None or profile is GENERIC_PROFILE or similarity < threshold:
         return TitlePlan(primary=primary, similarity=similarity)
-    equivalents = equivalent_titles(primary, profile)[: max(0, cap - len(primary))]
+    equivalents = equivalent_titles(primary, profile, slots=cap - len(primary))
     return TitlePlan(primary, equivalents, profile_id, similarity)
 
 

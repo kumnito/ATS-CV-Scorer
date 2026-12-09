@@ -31,6 +31,7 @@ src/
     sector_profiles.py — dataclass SectorProfile
     sector_registry.py — 134 profils en 23 secteurs + ALL_PROFILES + GENERIC_PROFILE
     budget_guard.py    — quota global appels Claude (fichier JSON persistant)
+    call_quota.py      — CallQuota jour + mois (Adzuna Trial : 45 / 1 350), fichier à côté du quota Claude
     text_norm.py       — fold() (casse + accents) et WORD_RE, partagés parsing / scoring / vérification
     pii.py             — données personnelles (fonctions pures) : scrub() (e-mail, tél., URL, adresse,
                          nom → [E-MAIL]…), name_pattern(), clean_job_title(), identity_free_segments()
@@ -54,14 +55,18 @@ src/
                              preuve par mot-clé de l'offre (lot 4), pseudonymize_lines (RGPD)
     rewrite_verifier.py    — vérification déterministe des reformulations (fonctions pures, lot 4)
     lexicon_builder.py     — LexiconBuilder (ESCO) — utilisé off-line, pas en runtime
-    job_matcher.py         — find_matching_jobs() : multi-requêtes, dédup, seuil
+    title_expansion.py     — intitulés recherchés (lot 5) : split_titles, équivalents du registre,
+                             build_title_plan / plan_from_selection → TitlePlan (primary + equivalents)
+    job_matcher.py         — find_matching_jobs() : plan d'intitulés, élargissement adaptatif par source,
+                             dédup, seuil, compteurs (title_counts, provider_calls, quota_skipped)
     job_providers/
       base.py              — ABC JobProvider
       adzuna.py            — AdzunaProvider
       jooble.py            — JoobleProvider
       france_travail.py    — FranceTravailProvider (OAuth2)
       oauth2_token_manager.py — cache token thread-safe
-      orchestrator.py      — JobSearchOrchestrator (fan-out parallèle)
+      orchestrator.py      — JobSearchOrchestrator : search_many (appels parallèles, QueryOutcome
+                             avec statut ok/cached/error/quota), ResultCache 1 h (clé SHA-256)
       defaults.py          — default_active_providers() : sources cochées par défaut (UI et /find-jobs)
   api/
     server.py              — FastAPI : /score (pipeline complet), /find-jobs, /health
@@ -95,6 +100,9 @@ benchmarks/
   fetch_offres_fr.py       — offres France Travail → benchmarks/private/ (non suivi)
   recette_feedback.py      — recette réelle du feedback vérifié (lot 4c, appels facturés,
                              hors make test ; --dry-run sans appel)
+  measure_query_expansion.py — lot 5 étape 1 : prototype d'élargissement, apport par intitulé
+  calibrate_title_threshold.py — seuil intitulé → profil (tests/fixtures/title_calibration.json)
+  recette_query_expansion.py — lot 5 étape 2 : adaptatif vs toujours, quota Adzuna dédié (--quota-file)
 ```
 
 ## Conventions
@@ -151,6 +159,16 @@ PDF
 - Repères calibrés dans `semantic_scorer.py` : `MATCH_SCORE_MIN = 28.5` (filtre `job_matcher._MIN_SCORE_THRESHOLD`, orange) et `MATCH_SCORE_GOOD = 33.5` — source unique. Cartes d'offres : badge « Correspondance forte » (≥ 33,5) / « Correspondance partielle » (≥ 28,5) + score en petit sans « /100 » avec infobulle (`src/ui/match_badge.py`). **Échelle distincte du score qualité du CV** (70/50) : ne pas réutiliser `_score_color_hex` pour les offres.
 - Mots génériques d'annonce (`_JOB_AD_STOP_WORDS`, exclus des mots-clés de l'offre, donc du score **et** du feedback) : en 4c, ajout de compétences, projets, outils, jour, travailler, capacité, quotidien(ne). **Pas « environnement »** (fait baisser l'AUC de calibration). AUC overall 0,956 / 0,916 → 0,961 / 0,920 (calibration / réservoir), seuils inchangés.
 - Toute modification du score se mesure avant/après avec `benchmarks/measure_scoring.py --fr-set <label>` (+ `--src-root` d'un worktree pour l'avant, `--compare`, `--cost`). Données dans `benchmarks/private/` (jamais committées), vérité terrain par code ROME dans `tests/fixtures/corpus_labels.json`. Seuils à recalibrer si la formule change.
+
+## Intitulés recherchés (lot 5)
+
+Conception, mesures et recette : [`docs/lot5_elargissement_requetes.md`](docs/lot5_elargissement_requetes.md).
+
+- **Plan** (`title_expansion.build_title_plan`) : `target_title` découpé (`,` `/` `-` `&` `ou`, 2 au plus, la 2ᵉ partie gardée seulement si l'un de ses mots est dans le vocabulaire des alias ou `JOB_TITLE_RE`) + équivalents du profil le plus proche **de l'intitulé** (`SectorDetector.nearest_profile_by_title` sur `matching_form` : non tronqué, ancienneté retirée), si similarité ≥ `TITLE_MATCH_MIN = 0.72` (calibré : 0,60 donnait 10 fausses suggestions sur 65). Alias français d'abord, anglais seulement pour « Informatique & Digital », sigles ≤ 2 lettres et alias qui incluent les mots d'un intitulé retenu écartés. 4 intitulés au plus. « ingénieur IA » en tête des alias de `ml_engineer` (ordre du registre = priorité de recherche).
+- **Adaptatif** (`QUERY_EXPANSION_MODE`, défaut `adaptive`) : intitulés principaux vers toutes les sources ; équivalents seulement vers la source qui a renvoyé < `RESULTS_PER_QUERY` pour l'un d'eux. Source en erreur ou hors quota : jamais élargie. `always` : comparaison. Jooble : premier intitulé seulement.
+- **UI** : `gr.Dropdown(multiselect, allow_custom_value, max_choices=4)` rempli au dépôt, puis laissé à l'utilisateur ; bouton « Proposer des intitulés équivalents » (CV sans intitulé). Une étiquette suggérée reste un équivalent (adaptatif), toute autre est principale (`plan_from_selection`). Après la recherche : apport de chaque intitulé.
+- **Quota Adzuna** (`call_quota.adzuna_quota()`) : compté avant la requête, jamais rendu (un 503 peut compter chez Adzuna). Plafond atteint → `QuotaExhausted`, source ignorée sans erreur, avis dans l'UI, carte « Quota du jour atteint ». `check_availability` d'Adzuna **n'appelle plus l'API** (elle était appelée à chaque chargement de page via `demo.load`). Les benchmarks qui appellent Adzuna ne passent pas par ce compteur : compter leurs appels (`recette_query_expansion.py --quota-file`).
+- **Fournisseurs** : `fetch()` lève `ProviderError` (déjà journalisée, code HTTP seul) ; `search()` garde son contrat (liste vide).
 
 ## Feedback Claude sectoriel
 
@@ -222,7 +240,7 @@ Le LLM ne juge plus lui-même si une suggestion est fidèle au CV : un vérifica
 
 ## État actuel
 
-- **740 tests, 0 skippé** — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`) ; vérificateur de reformulations couvert par `synth_ai_engineer_genai.pdf` (`generate_ai_engineer_cv.py`) ; feedback vérifié (4c) couvert par un faux client (`tests/test_claude_feedback.py`).
+- **Tests : voir `make test`** (811+ au lot 5, 0 skippé) — layout 2 colonnes couvert par des PDFs synthétiques (`synth_two_columns_simple.pdf`, `synth_two_columns_sidebar.pdf`, régénérables via `tests/fixtures/generate_two_column_fixtures.py`) ; vérificateur de reformulations couvert par `synth_ai_engineer_genai.pdf` (`generate_ai_engineer_cv.py`) ; feedback vérifié (4c) couvert par un faux client (`tests/test_claude_feedback.py`).
 - **Benchmark sectoriel** : mesure la **justesse** (secteur détecté ∈ secteurs attendus de `corpus_labels.json`, `non_detecte` = faux), et non le seul taux de détection. Sur 25 CVs : secteur juste 64 % (16/25 ; 71 % EN, 55 % FR), précision parmi les CVs détectés 89 %. Objectif ≥ 80 % non atteint. `make benchmark-sectoriel` génère `tests/fixtures/benchmark_sectoriel.csv`.
 - **Déployé** : HF Spaces `voroman/ats-cv-scorer`, remote `hf`.
 - **Keep-alive HF** : `.github/workflows/keep-alive.yml` — ping de `/` toutes les 6h (le Space `cpu-basic` s'endort après 48h d'inactivité). `workflow_dispatch` pour un ping manuel. Seul workflow du repo — **il n'y a pas de CI GitHub** (tests/lint restent locaux via `make test` / `make lint`). GitHub désactive les workflows `schedule` sur les repos publics après 60 jours sans commit : si le Space s'endort, vérifier d'abord l'onglet Actions.

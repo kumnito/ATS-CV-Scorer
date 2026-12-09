@@ -76,6 +76,7 @@ src/
     upload_cleanup.py      — suppression du PDF déposé juste après l'extraction (transform_then_delete)
     safe_handler.py        — @safe_handler(fallback) sur dépôt, recherche, feedback : exception imprévue →
                              log « type + fichier:ligne », sorties de repli, message générique
+    search_summary.py      — barre de synthèse des résultats (offres · fortes · partielles, pastille par intitulé)
     pipeline_diagram.py    — schéma pipeline animé (HTML/CSS/SVG) + BRIDGE_JS
                              get_pipeline_html() rendu unique · get_stage_signal() canal JS
 app.py                     — UI Gradio (point d'entrée HF Spaces)
@@ -103,7 +104,21 @@ benchmarks/
   measure_query_expansion.py — lot 5 étape 1 : prototype d'élargissement, apport par intitulé
   calibrate_title_threshold.py — seuil intitulé → profil (tests/fixtures/title_calibration.json)
   recette_query_expansion.py — lot 5 étape 2 : adaptatif vs toujours, quota Adzuna dédié (--quota-file)
+  ui_screenshots.py        — captures Playwright de l'UI (clair, sombre, mobile, CV sans intitulé) →
+                             benchmarks/private/ui/ ; offres rejouées depuis offers_replay.json
 ```
+
+## Règles d'interface
+
+À appliquer à toute modification d'UI (`app.py`, `src/ui/`).
+
+- **Une seule action principale par étape** (bouton plein `primary-cta`, un par onglet) ; ce qui ne sert pas à l'étape en cours est masqué (divulgation progressive : correction du secteur après l'analyse, filtres avec les résultats, bouton de suggestion seulement s'il peut ajouter un intitulé).
+- **Textes visibles courts** : 1 phrase pour une accroche, 2 lignes au plus pour une aide ; le détail va dans un accordéon.
+- **Pas de jargon technique** dans les textes destinés à l'utilisateur (ni « API », « quota », « parseur », « sémantique »…).
+- **Hiérarchie** : titre, sous-titre, contenu ; l'important en évidence (nombres, statuts), le secondaire en petit et en gris (`--app-text-secondary`).
+- **États désactivés visibles et expliqués en une phrase** (dépôt verrouillé → « Cochez la case… » ; recherche sans intitulé → « Ajoutez au moins un intitulé… »).
+- **Couleurs** : celles des badges existants (indigo `--app-badge-*`, correspondance `#22c55e` / `#f59e0b` et leurs teintes de texte `--match-strong-text` / `--match-partial-text`) ; contraste ≥ 4,5:1 (le gris « subdued » du thème clair, slate-400, n'y arrive pas : `--app-text-secondary` = slate-500) ; lisible sur mobile (390 px).
+- **Vérification visuelle obligatoire** avant de rendre compte d'un changement d'UI : `.venv/bin/python benchmarks/ui_screenshots.py` (Playwright, Chromium headless, `make install-dev` puis `python -m playwright install chromium`), regarder chaque capture de `benchmarks/private/ui/` (non suivi) et la confronter à ces règles. Le premier passage interroge les sources (≈ 5 appels Adzuna, comptés par `call_quota`) puis rejoue `offers_replay.json` ; `--live` pour des appels réels. Polices emoji absentes de WSL : `~/.local/share/fonts/NotoColorEmoji.ttf`.
 
 ## Conventions
 

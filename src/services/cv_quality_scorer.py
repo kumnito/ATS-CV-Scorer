@@ -141,6 +141,12 @@ def _has_sufficient_dates(cv: NormalizedCV) -> bool:
     return dated / len(cv.experience) >= 0.5
 
 
+def _years(years: float) -> str:
+    """« 1 an », « 3 ans », « moins d'un an » (same wording as the UI)."""
+    n = round(years)
+    return "moins d'un an" if n < 1 else f"{n} an{'s' if n > 1 else ''}"
+
+
 def _compute_profile_strength(
     cv: NormalizedCV,
     career: dict,
@@ -163,14 +169,14 @@ def _compute_profile_strength(
 
     strengths: list[str] = []
     if total_skills >= 10:
-        strengths.append(f"Compétences techniques riches ({total_skills} skills détectés)")
+        strengths.append(f"Compétences techniques riches ({total_skills} compétences repérées)")
     if len(cv.experience) >= 1:
         role_str = career.get("most_recent_role") or ""
         years = career.get("total_experience_years", 0)
         if years > 0 and role_str:
-            strengths.append(f"Expérience réelle ({role_str}, {years:.0f} an(s))")
+            strengths.append(f"Expérience réelle ({role_str}, {_years(years)})")
         elif years > 0:
-            strengths.append(f"Expérience réelle ({years:.0f} an(s))")
+            strengths.append(f"Expérience réelle ({_years(years)})")
         else:
             strengths.append("Expériences professionnelles présentes")
     if cv.summary:
@@ -221,8 +227,8 @@ def _build_recommendations(
     if cv.layout_detected == "two_columns":
         recs.append(Recommendation(
             priority=1, impact="Fort",
-            action="Convertir en 1 colonne",
-            why="Les parseurs ATS ignorent souvent la colonne droite — données perdues",
+            action="Passer le CV sur une seule colonne",
+            why="Les logiciels de recrutement lisent souvent mal la colonne de droite : des informations sont perdues",
         ))
     _section_labels = {
         "experience": "Expérience professionnelle",
@@ -234,59 +240,59 @@ def _build_recommendations(
         recs.append(Recommendation(
             priority=1, impact="Fort",
             action=f"Ajouter une section « {label} »",
-            why="Section obligatoire pour passer les filtres ATS automatiques",
+            why="Section attendue par les logiciels de recrutement",
         ))
 
     # Priorité 2 — Moyen (impact sur le score de matching)
     if not has_metrics and cv.experience:
         recs.append(Recommendation(
             priority=2, impact="Moyen",
-            action="Ajouter des métriques chiffrées dans les expériences",
-            why="Différencie les profils à compétences équivalentes (%, volumes, délais)",
+            action="Ajouter des chiffres dans les expériences",
+            why="Distingue votre profil à compétences égales (%, volumes, délais)",
         ))
     if not cv.projects and cv.experience:
         recs.append(Recommendation(
             priority=2, impact="Moyen",
-            action="Créer une section Projets avec stack et résultats",
-            why="Signal fort de pratique autonome, très valorisé en tech",
+            action="Créer une section Projets (outils utilisés, résultats)",
+            why="Montre une pratique autonome, très appréciée en informatique",
         ))
     if not cv.summary:
         recs.append(Recommendation(
             priority=2, impact="Moyen",
-            action="Ajouter une accroche/profil en début de CV",
-            why="Aide les recruteurs à positionner rapidement votre profil",
+            action="Ajouter une accroche en début de CV",
+            why="Aide les recruteurs à situer votre profil rapidement",
         ))
     if not has_dates and cv.experience:
         recs.append(Recommendation(
             priority=2, impact="Moyen",
-            action="Compléter les dates de début/fin dans les expériences",
-            why="Les ATS utilisent les dates pour calculer les années d'expérience",
+            action="Compléter les dates de début et de fin des expériences",
+            why="Les logiciels de recrutement s'en servent pour calculer vos années d'expérience",
         ))
 
     # Priorité 3 — Faible (polissage)
     if not has_verbs:
         recs.append(Recommendation(
             priority=3, impact="Faible",
-            action="Débuter les bullets par des verbes ou noms d'action",
+            action="Commencer chaque ligne d'expérience par un verbe d'action",
             why="Style attendu par les recruteurs (réalisé, développé, optimisé…)",
         ))
     if total_skills < 10:
         recs.append(Recommendation(
             priority=3, impact="Faible",
-            action=f"Enrichir les compétences ({total_skills} détectées, cible ≥ 10)",
-            why="Plus de mots-clés techniques = meilleur taux de correspondance ATS",
+            action=f"Citer plus de compétences ({total_skills} repérées, 10 conseillées)",
+            why="Plus de compétences citées, plus de chances d'être retenu par les logiciels de recrutement",
         ))
     if cv.word_count < 300:
         recs.append(Recommendation(
             priority=3, impact="Faible",
-            action=f"Développer le contenu du CV ({cv.word_count} mots, cible ≥ 300)",
-            why="CV trop court — enrichir avec contexte et bullets détaillés",
+            action=f"Développer le contenu du CV ({cv.word_count} mots, 300 conseillés)",
+            why="CV trop court : détaillez le contexte et les résultats de vos expériences",
         ))
     if kd > 0.35:
         recs.append(Recommendation(
             priority=3, impact="Faible",
-            action="Réduire la répétition de mots-clés techniques",
-            why=f"Densité actuelle {kd:.0%} — risque de sur-optimisation détectée par certains ATS",
+            action="Répéter moins les mêmes mots techniques",
+            why=f"Ils font {kd:.0%} du texte : certains logiciels de recrutement pénalisent l'excès",
         ))
 
     return recs
@@ -422,6 +428,6 @@ def _detect_career_gaps(cv: NormalizedCV) -> list[str]:
             gap_end_year = gap_end_abs // 12
             gap_years = round(gap_months / 12, 1)
             gaps.append(
-                f"{gap_start_year}–{gap_end_year} : {gap_years:.0f} an(s) sans activité détectée"
+                f"{gap_start_year}–{gap_end_year} : {_years(gap_years)} sans activité détectée"
             )
     return gaps

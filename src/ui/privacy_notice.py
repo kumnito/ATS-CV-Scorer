@@ -16,10 +16,11 @@ NOTICE_UPDATED = "9 décembre 2026"
 #   pseudonymisé à chaque « Analyser cette offre » (pseudonymize_lines) ;
 # - sites d'emploi : intitulés (jamais de compétences : l'UI ne lance pas de
 #   recherche sans intitulé) et SearchLocation (commune, département ou région).
-PRIVACY_SUMMARY_TITLE = "🔒 Vos données"
+# Titre de niveau 2, sans emoji (système de titres, CLAUDE.md).
+PRIVACY_SUMMARY_TITLE = "Vos données"
 
 PRIVACY_SUMMARY_MD = f"""\
-### {PRIVACY_SUMMARY_TITLE}
+## {PRIVACY_SUMMARY_TITLE}
 
 - Votre PDF est supprimé dès sa lecture. Votre analyse est effacée au plus tard \
 une heure après la fermeture de la page.

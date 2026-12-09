@@ -22,11 +22,13 @@ SCORE_TOOLTIP = (
 @dataclass(frozen=True)
 class MatchBadge:
     label: str
-    color: str
+    color: str          # hue: tint and border
+    text_var: str       # CSS variable of the text colour (light / dark)
+    text_fallback: str  # outside app.py (tests, API)
 
 
-STRONG = MatchBadge("Correspondance forte", "#22c55e")
-PARTIAL = MatchBadge("Correspondance partielle", "#f59e0b")
+STRONG = MatchBadge("Correspondance forte", "#22c55e", "--match-strong-text", "#15803d")
+PARTIAL = MatchBadge("Correspondance partielle", "#f59e0b", "--match-partial-text", "#b45309")
 
 
 def match_badge(score: float) -> MatchBadge | None:
@@ -45,9 +47,11 @@ def match_badge(score: float) -> MatchBadge | None:
 def match_score_html(score: float) -> str:
     """Badge (s'il y en a un) + score en petit, gris, avec infobulle."""
     badge = match_badge(score)
+    # Text in a darker shade of the badge hue (app.py CSS variables, with a
+    # dark-mode value): #22c55e on its pale tint is only 2.3:1.
     badge_html = (
         f'<span style="display:inline-block;padding:2px 10px;border-radius:999px;'
-        f"font-size:12px;font-weight:600;color:{badge.color};"
+        f"font-size:12px;font-weight:600;color:var({badge.text_var}, {badge.text_fallback});"
         f'background:{badge.color}1a;border:1px solid {badge.color}55">'
         f"{escape(badge.label)}</span>"
         if badge

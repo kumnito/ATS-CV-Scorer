@@ -43,8 +43,9 @@ _CSS = """<style>
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: .06em;
-  color: var(--body-text-color-subdued, #888780);
+  color: #64748b;
 }
+.dark .ats-lbl { color: var(--body-text-color-subdued, #94a3b8); }
 .ats-status {
   font-size: 11px;
   font-weight: 500;
@@ -68,13 +69,13 @@ _CSS = """<style>
 .ats-node .nt {
   font-size: 11px;
   font-weight: 600;
-  color: #888780;
+  color: #57534e;  /* 7.4:1 on white */
   white-space: nowrap;
   transition: color .4s;
 }
 .ats-node .ns {
-  font-size: 9px;
-  color: #b4b2a9;
+  font-size: 10px;
+  color: #6b6a63;  /* 5.3:1 on white (was #b4b2a9, 2.0:1) */
   margin-top: 1px;
   white-space: nowrap;
   transition: color .4s;
@@ -85,14 +86,14 @@ _CSS = """<style>
   animation: borderPulse 1.4s ease-in-out infinite;
 }
 .ats-node.active .nt { color: #4338ca; }
-.ats-node.active .ns { color: #818cf8; }
+.ats-node.active .ns { color: #4f46e5; }  /* 5.6:1 on #eef2ff (was #818cf8) */
 .ats-node.done {
   border-color: #22c55e;
   background: #f0fdf4;
   animation: none;
 }
 .ats-node.done .nt { color: #15803d; }
-.ats-node.done .ns { color: #86efac; }
+.ats-node.done .ns { color: #166534; }  /* 6.9:1 on #f0fdf4 (was #86efac, 1.4:1) */
 .ats-sdot {
   display: none;
   position: absolute;
@@ -124,7 +125,10 @@ _CSS = """<style>
   justify-content: center;
 }
 .dark .ats-node            { background: #1e1e2e; border-color: #3a3a5c; }
-.dark .ats-node .nt        { color: #6b7280; }
+.dark .ats-node .nt        { color: #a1a1aa; }
+.dark .ats-node .ns        { color: #a1a1aa; }
+.dark .ats-node.active .ns { color: #a5b4fc; }
+.dark .ats-node.done .ns   { color: #86efac; }
 .dark .ats-node.active     { background: #1e1b4b; border-color: #818cf8; }
 .dark .ats-node.active .nt { color: #a5b4fc; }
 .dark .ats-node.done       { background: #052e16; border-color: #4ade80; }
@@ -238,7 +242,7 @@ BRIDGE_JS = """
     var s = ge('ats-status');
     if (s) {
       s.textContent = STATUS[stage] || '';
-      s.style.color = stage === 'done' ? G : '';
+      s.style.color = stage === 'done' ? 'var(--match-strong-text, #15803d)' : '';
     }
     var lbl = document.querySelector('#ats-pipeline .ats-lbl');
     if (lbl) {

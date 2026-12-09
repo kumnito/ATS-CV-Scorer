@@ -169,6 +169,9 @@ class CriterionResult(BaseModel):
     score: int                          # 0 ou 100 (binaire)
     evidence: list[str] = Field(default_factory=list)
     weighted_score: float = 0.0         # score * weight / 100
+    # Counted criteria (job keywords): how many found, out of how many expected
+    found: Optional[int] = None
+    expected: Optional[int] = None
 
 
 class CVQualityReport(BaseModel):

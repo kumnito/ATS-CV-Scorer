@@ -2,6 +2,7 @@
 
 import logging
 import os
+from html import escape
 import time
 
 # Before importing Gradio (forced, not setdefault: a Space variable set to
@@ -29,7 +30,7 @@ from src.services.claude_feedback import ClaudeBudgetExceeded, ClaudeFeedback, C
 from src.services.experiment_tracker import ExperimentTracker
 from src.services.cv_quality_scorer import CVQualityScorer
 from src.services.cv_transformer import CVTransformer
-from src.services.job_matcher import FRANCE_REGIONS, find_matching_jobs
+from src.services.job_matcher import FRANCE_REGIONS, cv_location_label, find_matching_jobs
 from src.services.job_providers.adzuna import AdzunaProvider
 from src.services.job_providers.defaults import default_active_providers
 from src.services.job_providers.france_travail import FranceTravailProvider
@@ -55,6 +56,13 @@ from src.ui.privacy_notice import (
     PRIVACY_DETAILS_MD,
     PRIVACY_SUMMARY_MD,
     UPLOAD_LOCKED_MD,
+)
+from src.ui.cv_overview import (
+    job_score,
+    keyword_coverage,
+    reading_status,
+    score_level,
+    years_label,
 )
 from src.ui.search_summary import search_summary_html
 from src.ui.safe_handler import UNEXPECTED_ERROR_MD, safe_handler
@@ -290,7 +298,7 @@ CUSTOM_CSS = """
 }
 
 /* Encart « Vos données » : premier niveau */
-#privacy-notice h3 { margin: 0 0 0.35rem; font-size: 1rem; }
+
 #privacy-notice ul { margin: 0; }
 #privacy-notice li { font-size: 14px; margin: 0.15rem 0; }
 
@@ -508,13 +516,107 @@ CUSTOM_CSS = """
     white-space: nowrap;
 }
 
+/* ── Système de titres (Règles d'interface, CLAUDE.md) ──────────────────
+   Niveau 1 : nom de l'application, une seule fois (#hero h1).
+   Niveau 2 : titre de section, `##` en Markdown ou h2.section-title en HTML :
+              18 px, demi-gras, casse de phrase, sans emoji.
+   Niveau 3 : étiquette dans une carte (.section-label et équivalents) :
+              11 px, gras, capitales, gris secondaire.                       */
+#hero h1 { font-size: 1.75rem !important; font-weight: 700 !important; }
+.gradio-container .prose h2,
+.gradio-container .prose h3,
+.section-title {
+    font-size: 1.125rem !important;
+    font-weight: 600 !important;
+    line-height: 1.35 !important;
+    margin: 0 0 0.6rem !important;
+    color: var(--body-text-color) !important;
+    text-transform: none !important;
+    letter-spacing: 0 !important;
+}
+.section-label,
+.metric-label,
+.criteria-section-title,
 .quality-section-header {
-    font-size: 10px;
-    font-weight: 700;
+    font-size: 11px !important;
+    font-weight: 700 !important;
     text-transform: uppercase;
-    letter-spacing: .06em;
-    color: var(--app-text-secondary);
+    letter-spacing: 0.06em;
+    color: var(--app-text-secondary) !important;
     margin-bottom: 6px;
+}
+
+/* Vue d'ensemble : lecture du CV, score principal, score secondaire */
+.reading-status { font-size: 14px; font-weight: 600; margin-bottom: 0.9rem; }
+.reading-status.ok { color: var(--match-strong-text); }
+.reading-status.warn { color: var(--match-partial-text); font-weight: 500; }
+.overview-explain { font-size: 13px; color: var(--body-text-color); }
+.overview-secondary { font-size: 12px; color: var(--app-text-secondary); margin-top: 4px; }
+
+/* Zone de dépôt : un texte d'appel centré, hauteur réduite */
+.cv-upload button .wrap {
+    font-size: 0 !important;
+    display: flex !important;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+.cv-upload button .wrap .or { display: none !important; }
+.cv-upload button .wrap::after,
+.cv-upload .empty::after {
+    content: "Glissez votre CV (PDF) ici ou cliquez pour le choisir";
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--body-text-color);
+    text-align: center;
+    padding: 0 1rem;
+}
+.cv-upload .icon-wrap,
+.cv-upload .empty .icon {
+    width: 28px !important;
+    height: 28px !important;
+}
+.cv-upload .empty {
+    display: flex !important;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+/* Même hauteur réduite, verrouillée ou non (140 px au lieu de 240) */
+.cv-upload .empty,
+.cv-upload button.center {
+    height: 140px !important;
+    min-height: 140px !important;
+}
+.cv-upload { height: auto !important; min-height: 0 !important; }
+
+/* Carte d'offre : contenu à gauche, action secondaire à droite */
+.job-slot {
+    border: 0.5px solid var(--app-border) !important;
+    border-radius: 12px !important;
+    background: var(--app-card-bg) !important;
+    margin-bottom: 0.75rem;
+    overflow: hidden;
+}
+.job-slot-row {
+    align-items: center !important;
+    padding: 1rem 1.25rem !important;
+    gap: 1rem !important;
+    background: var(--app-card-bg) !important;
+}
+.job-slot-card, .job-slot-action { background: transparent !important; }
+.job-slot-action { align-self: center !important; }
+.job-slot-feedback { padding: 0 1.25rem 1rem !important; background: var(--app-card-bg) !important; }
+.job-card { display: flex; gap: 1rem; align-items: flex-start; }
+.job-slot-card { flex: 1 1 auto !important; min-width: 0 !important; }
+/* Mobile : badge au-dessus du titre, bouton sous la carte, pleine largeur */
+@media (max-width: 640px) {
+    .job-slot-row { flex-direction: column !important; align-items: stretch !important; }
+    .job-slot-action { width: 100% !important; }
+    .job-card { flex-direction: column; gap: 0.5rem; }
+    /* Le score principal avant le profil et les compétences */
+    .overview-col { order: -1; }
 }
 """
 
@@ -568,7 +670,6 @@ def _format_sector_detection_html(
         # à tort comme un score d'adéquation CV/offre.
         badge = f'<span class="skill-badge" style="background:{bg};color:{txt}">{label}</span>'
 
-    icon = "⚠️" if is_generic else "🎯"
 
     alts_html = ""
     if not is_forced and not is_generic and sector_result.confidence < 0.7 and sector_result.alternatives:
@@ -592,8 +693,8 @@ def _format_sector_detection_html(
 
     return (
         '<div class="sector-card">'
+        '<div class="section-label">Métier détecté</div>'
         '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">'
-        f'<span style="font-size:16px">{icon}</span>'
         f'<span class="sector-card-title">{sector_result.job_title}</span>'
         f"{badge}"
         "</div>"
@@ -610,7 +711,6 @@ def _format_criteria_html(criteria_results: list) -> str:
 
     required = [r for r in criteria_results if r.required]
     optional = [r for r in criteria_results if not r.required]
-    total_w = sum(r.weighted_score for r in criteria_results)
 
     def _row(r: "CriterionResult") -> str:
         if r.score == 100:
@@ -651,15 +751,16 @@ def _format_criteria_html(criteria_results: list) -> str:
             + "</div>"
         )
 
-    score_color = "#22c55e" if total_w >= 75 else ("#f59e0b" if total_w >= 50 else "#ef4444")
-    level = "Solide" if total_w >= 75 else ("Correct" if total_w >= 50 else "À renforcer")
+    score = job_score(criteria_results)
+    level = score_level(score)
 
     return (
         '<div class="criteria-container">'
-        + _section("🔒 OBLIGATOIRES", required)
-        + _section("💡 RECOMMANDÉS", optional)
-        + f'<div class="criteria-footer">Score adapté : <strong style="color:{score_color}">{int(total_w)}/100</strong> · {level}</div>'
-        + "</div>"
+        '<h2 class="section-title">Critères du métier</h2>'
+        + _section("Obligatoires", required)
+        + _section("Recommandés", optional)
+        + f'<div class="criteria-footer">Score pour ce métier : <strong>{score}/100</strong> · {level}</div>'
+        "</div>"
     )
 
 
@@ -835,26 +936,25 @@ def _format_skill_badges(cv: NormalizedCV) -> str:
         if not values:
             continue
         badges = "".join(_skill_badge(s) for s in values)
-        parts.append(
-            f'<div style="margin-bottom:6px"><strong style="font-size:12px">{label}</strong><br>{badges}</div>'
-        )
+        parts.append(f'<div style="margin-bottom:8px"><div class="section-label">{label}</div>{badges}</div>')
+    title = '<h2 class="section-title">Compétences repérées</h2>'
     if not parts:
-        return "<em>Aucune compétence détectée</em>"
-    return "".join(parts)
+        return title + '<div class="overview-secondary">Aucune compétence repérée.</div>'
+    return title + "".join(parts)
 
 
 def _format_quality_report(cv: NormalizedCV, report: CVQualityReport) -> str:
     lines: list[str] = []
 
     if report.career_gaps:
-        lines += ["### ⚠️ Trous de carrière détectés"]
+        lines += ["## Périodes sans activité"]
         lines.extend(f"- {gap}" for gap in report.career_gaps)
         lines.append("")
 
     if report.recommendations:
         _impact_emoji = {"Fort": "🔴", "Moyen": "🟠", "Faible": "🟡"}
         recs_sorted = sorted(report.recommendations, key=lambda r: r.priority)
-        lines.append("## 🎯 Actions prioritaires")
+        lines.append("## Actions prioritaires")
         for i, rec in enumerate(recs_sorted, 1):
             emoji = _impact_emoji.get(rec.impact, "⚪")
             lines.append(f"{i}. {emoji} **{rec.action}** — {rec.why}")
@@ -863,33 +963,63 @@ def _format_quality_report(cv: NormalizedCV, report: CVQualityReport) -> str:
     return "\n".join(lines)
 
 
-def _format_metrics_html(cv: NormalizedCV, report: CVQualityReport) -> str:
+def _format_metrics_html(
+    cv: NormalizedCV,
+    report: CVQualityReport,
+    criteria_results: list | None = None,
+    job_label: str | None = None,
+) -> str:
+    """Overview: how the CV was read, one main score (for the job), the job
+    keywords, experience; the writing-quality score in small grey text."""
     ats = report.ats_readability
     ps = report.profile_strength
+    criteria = criteria_results if criteria_results is not None else report.criteria_results
 
-    layout_icon = "✅" if ats.layout == "single_column" else "⚠️"
-    layout_sub = "1 colonne" if ats.layout == "single_column" else "2 colonnes"
+    read_ok, read_text = reading_status(report.extraction_method, cv.word_count)
+    reading_html = (
+        f'<div class="reading-status ok">✓ {read_text}</div>'
+        if read_ok
+        else f'<div class="reading-status warn">⚠️ {read_text}</div>'
+    )
 
-    skills_count = len(cv.skills.flat())
-    density = round(skills_count / max(cv.word_count, 1) * 100)
-
-    exp_value = f"{report.total_experience_years:.0f} an(s)" if report.total_experience_years else "—"
-    exp_sub = f"depuis {report.career_start_year}" if report.career_start_year else "—"
-
+    one_column = ats.layout == "single_column"
     cards = [
-        _metric_card("Lisibilité ATS", layout_icon, layout_sub),
-        _metric_card("Profil", f"{ps.score}/100", ps.level),
-        _metric_card("Mots-clés", f"{density}%", f"{skills_count} skills"),
-        _metric_card("Expérience", exp_value, exp_sub),
+        _metric_card(
+            "Mise en page",
+            "1 colonne" if one_column else "2 colonnes",
+            "lue sans difficulté" if one_column else "lecture parfois difficile",
+        ),
     ]
-    cards_html = (
-        _extraction_badge_html(report)
-        + f'<div class="metrics-grid">{"".join(cards)}</div>'
+    score = job_score(criteria)
+    if score is not None:
+        cards.append(_metric_card("Score pour ce métier", f"{score}/100", score_level(score)))
+    coverage = keyword_coverage(criteria)
+    if coverage is not None:
+        found, expected = coverage
+        cards.append(_metric_card("Mots-clés du métier", f"{found} sur {expected}", "trouvés dans votre CV"))
+    cards.append(_metric_card(
+        "Expérience",
+        years_label(report.total_experience_years),
+        f"depuis {report.career_start_year}" if report.career_start_year else "",
+    ))
+
+    job = f"« {escape(job_label)} »" if job_label else "votre métier"
+    notes = []
+    if score is not None:
+        notes.append(
+            f'<div class="overview-explain">Score pour ce métier : part des critères attendus '
+            f"pour {job} que votre CV remplit (détail plus bas).</div>"
+        )
+    notes.append(
+        f'<div class="overview-secondary">Qualité de rédaction (longueur, verbes d\'action, '
+        f"chiffres, dates) : {ps.score}/100.</div>"
     )
     return (
         '<div class="result-card" style="margin-bottom:0">'
-        '<div class="quality-section-header">Vue d\'ensemble</div>'
-        + cards_html
+        '<h2 class="section-title">Vue d\'ensemble</h2>'
+        + reading_html
+        + f'<div class="metrics-grid">{"".join(cards)}</div>'
+        + "".join(notes)
         + "</div>"
     )
 
@@ -953,17 +1083,20 @@ def _format_timeline(cv: NormalizedCV, report: CVQualityReport) -> str:
     if not cv.experience and not cv.education:
         return ""
 
-    header_lines = ["## 📅 Timeline carrière"]
+    header_lines = ["## Parcours"]
+    summary = []
     if report.total_experience_years > 0:
-        header_lines.append(f"**Expérience totale : {report.total_experience_years:.1f} an(s)**")
+        summary.append(f"**Expérience totale : {years_label(report.total_experience_years)}**")
     if report.career_start_year:
-        header_lines.append(f"Premier poste détecté : {report.career_start_year}")
+        summary.append(f"premier poste en {report.career_start_year}")
+    if summary:
+        header_lines.append(" · ".join(summary))
 
     events: list[tuple[int, int, str]] = []
     for e in cv.experience:
         label_parts = [p for p in [e.title, e.company] if p]
         title = " @ ".join(label_parts) if label_parts else "Poste non détecté"
-        badge = f"{e.years:.0f} an(s)" if e.years else ""
+        badge = years_label(e.years) if e.years else ""
         period = e.period or (
             f"{e.date_start or '?'} – {'présent' if e.is_current else (e.date_end or '?')}"
         )
@@ -972,8 +1105,8 @@ def _format_timeline(cv: NormalizedCV, report: CVQualityReport) -> str:
         events.append((s_year, s_month, _timeline_entry_html("#22c55e", title, period, badge)))
 
     for e in cv.education:
-        title = " — ".join(p for p in [e.degree, e.school] if p) or "Formation non détectée"
-        badge = f"{round((e.duration_months or 0) / 12):.0f} an(s)" if e.duration_months else ""
+        title = " — ".join(p for p in [e.degree, e.school] if p) or "Formation (intitulé non lu)"
+        badge = years_label(e.duration_months / 12) if e.duration_months else ""
         period = e.year or (
             f"{e.date_start or '?'} – {'présent' if e.is_current else (e.date_end or '?')}"
         )
@@ -1003,26 +1136,63 @@ def _format_profile_summary(parsed_cv, normalized_cv: NormalizedCV) -> str:
     if location:
         meta.append(f"📍 {location}")
 
-    lines = [f"### 👤 {header}"]
+    lines = [f"## {header}"]
     if meta:
         lines.append("  ·  ".join(meta))
     return "\n".join(lines)
 
 
 def _format_cv_context_strip(parsed_cv, report: CVQualityReport) -> str:
-    """Bandeau de contexte compact affiché en haut de l'onglet Recherche."""
+    """Bandeau de contexte compact affiché en haut de l'onglet Recherche.
+
+    Sans score : le score principal dépend du métier, corrigeable dans
+    l'onglet 1 ; le bandeau ne le suivrait pas."""
     parts = []
     if parsed_cv.job_title:
         parts.append(f"**{parsed_cv.job_title}**")
     if parsed_cv.location:
         parts.append(f"📍 {parsed_cv.location}")
-    score = report.profile_strength.score
-    color = _score_color(score)
-    parts.append(f"{color} Score CV : **{score}/100**")
-    return "✅ Profil chargé — " + " · ".join(parts)
+    return "✓ CV analysé" + (" : " + " · ".join(parts) if parts else "")
 
 
 # ── Handler 1 : traitement du CV ─────────────────────────────────────────────
+
+# Processing diagram: open during the analysis, folded once it is done.
+_PIPELINE_RUNNING_LABEL = "Analyse en cours…"
+_PIPELINE_DONE_LABEL = "✓ Analyse terminée — revoir les étapes"
+_REGION_INFO_DEFAULT = "Remplace la ville lue sur votre CV."
+
+
+def on_analysis_started(cv_file):
+    """Before on_cv_upload: show the diagram, open, and the results area."""
+    if cv_file is None:
+        return gr.update(), gr.update()
+    return gr.update(visible=True, open=True, label=_PIPELINE_RUNNING_LABEL), gr.update(visible=True)
+
+
+def on_analysis_finished(parsed_cv, quality_md):
+    """After on_cv_upload: fold the diagram into one line; the region field
+    says which city of the CV it would replace."""
+    if parsed_cv is None:
+        # Cleared, refused or failed: no diagram; the results area stays only
+        # to show an error message.
+        return (
+            gr.update(visible=False),
+            gr.update(visible=bool(quality_md)),
+            gr.update(info=_REGION_INFO_DEFAULT),
+        )
+    city = cv_location_label(parsed_cv)
+    info = (
+        f"Ville du CV : {city}"
+        if city
+        else "Aucune ville lue sur votre CV : recherche dans toute la France."
+    )
+    return (
+        gr.update(visible=True, open=False, label=_PIPELINE_DONE_LABEL),
+        gr.update(visible=True),
+        gr.update(info=info),
+    )
+
 
 # Search tab, while no CV is analysed: why the search button is disabled.
 _NO_CV_MD = "Déposez d'abord votre CV dans l'onglet « Analyse du CV » pour lancer une recherche."
@@ -1208,13 +1378,14 @@ def on_cv_upload(cv_file, vision_calls, consent):
         if ai_criteria:
             ai_badge = True
 
-    # Build criteria HTML (AI-generated or sector-detected)
+    # Build criteria HTML (AI-generated or sector-detected); the overview
+    # shows the same criteria, hence the same score.
     if ai_criteria:
         from src.services.criteria_evaluator import has_ai_criterion as _has_ai
-        ai_crit_results = [_has_ai(normalized_cv, c) for c in ai_criteria]
-        criteria_html = _format_criteria_html(ai_crit_results)
+        shown_criteria = [_has_ai(normalized_cv, c) for c in ai_criteria]
     else:
-        criteria_html = _format_criteria_html(quality_report.criteria_results)
+        shown_criteria = quality_report.criteria_results
+    criteria_html = _format_criteria_html(shown_criteria)
 
     quality_md = _format_quality_report(normalized_cv, quality_report)
     if not allow_vision and normalized_cv.extraction_confidence < 0.85:
@@ -1235,7 +1406,7 @@ def on_cv_upload(cv_file, vision_calls, consent):
         _title_chips_update(parsed_cv),  # header title only, never a past position
         vision_calls,
         cv_embedding,
-        _format_metrics_html(normalized_cv, quality_report),
+        _format_metrics_html(normalized_cv, quality_report, shown_criteria, _job_label(sector_result)),
         _format_skill_badges(normalized_cv),
         # Phase C outputs:
         _format_sector_detection_html(sector_result, ai_badge=ai_badge),
@@ -1283,15 +1454,23 @@ def on_consent_change(consent):
 
 # ── Handler 1b : correction manuelle du secteur ──────────────────────────────
 
+def _job_label(sector_result) -> str | None:
+    """Job named in the overview; None when no job was recognised."""
+    if sector_result is None or sector_result.profile_id == "non_detecte":
+        return None
+    return sector_result.job_title
+
+
 def on_sector_override(choice, normalized_cv, parsed_cv):
+    unchanged = (gr.update(),) * 5
     if not choice or choice.startswith("──"):
-        return gr.update(), gr.update(), gr.update(), gr.update()
+        return unchanged
     profile_id = _JOB_TITLE_TO_PROFILE_ID.get(choice)
     if not profile_id:
-        return gr.update(), gr.update(), gr.update(), gr.update()
+        return unchanged
     forced = SectorDetector.make_forced_result(profile_id)
     if normalized_cv is None:
-        return _format_sector_detection_html(forced, is_forced=True), "", forced, gr.update()
+        return _format_sector_detection_html(forced, is_forced=True), "", forced, gr.update(), gr.update()
     # parsed_cv has skills_flat populated (NLP); fall back to normalized_cv if missing.
     cv_for_scoring = parsed_cv if parsed_cv is not None else normalized_cv
     quality_report = _cv_quality_scorer.score(cv_for_scoring, sector_result=forced)
@@ -1300,6 +1479,8 @@ def on_sector_override(choice, normalized_cv, parsed_cv):
         _format_criteria_html(quality_report.criteria_results),
         forced,
         quality_report,
+        # The main score follows the job: the overview is recomputed with it.
+        _format_metrics_html(normalized_cv, quality_report, quality_report.criteria_results, forced.job_title),
     )
 
 
@@ -1339,7 +1520,7 @@ def _format_job_card(rank: int, match) -> str:
         meta.append(f"💰 {lo} – {hi} €/an")
 
     return (
-        '<div class="result-card" style="display:flex;gap:1rem;align-items:flex-start;margin-bottom:0.75rem">'
+        '<div class="job-card">'
         f"{match_score_html(score)}"
         '<div style="flex:1">'
         f'<div style="font-weight:600;margin-bottom:4px">#{rank} — {job.title}{_source_pill_html(job)}</div>'
@@ -1487,7 +1668,7 @@ def on_search(parsed_cv, region, titles, cv_embedding, active_providers, consent
         )
     if not matches:
         notes.insert(0, (
-            "### Aucune offre trouvée pour le moment\n"
+            "## Aucune offre trouvée pour le moment\n"
             f"Recherche : {', '.join(plan.all)} · 📍 {location}. "
             "Ajoutez un intitulé, choisissez une région, ou réessayez plus tard."
         ))
@@ -1632,42 +1813,48 @@ with gr.Blocks(
                 cv_input = gr.File(
                     label=_CV_INPUT_LABEL,
                     file_types=[".pdf"],
+                    height=150,
                     elem_classes=["cv-upload", "cv-upload-locked"],
                     interactive=False,  # unlocked by consent_checkbox
                 )
-            pipeline_diagram_html = gr.HTML(
-                value=get_pipeline_html(active_stage=None),
-                elem_id="pipeline-diagram",
-            )
+            # Shown during the analysis, folded into one line once it is done.
+            with gr.Accordion(
+                _PIPELINE_RUNNING_LABEL, open=True, visible=False, elem_id="pipeline-accordion",
+            ) as pipeline_accordion:
+                pipeline_diagram_html = gr.HTML(
+                    value=get_pipeline_html(active_stage=None),
+                    elem_id="pipeline-diagram",
+                )
             stage_signal_html = gr.HTML(
                 value="",
                 elem_id="ats-stage-signal",
                 visible=False,
             )
-            with gr.Row():
-                with gr.Column(scale=1):
-                    profile_md = gr.Markdown()
-                    skills_html = gr.HTML()
-                with gr.Column(scale=3):
-                    metrics_html = gr.HTML()
-                    ats_section_html = gr.HTML()
-                    quality_md = gr.Markdown()
-                    timeline_md = gr.Markdown()
+            # Results: hidden until a CV is dropped (no empty space under the zone).
+            with gr.Column(visible=False) as results_column:
+                with gr.Row():
+                    with gr.Column(scale=1):
+                        profile_md = gr.Markdown()
+                        skills_html = gr.HTML()
+                    with gr.Column(scale=3, elem_classes=["overview-col"]):
+                        metrics_html = gr.HTML()
+                        quality_md = gr.Markdown()
+                        timeline_md = gr.Markdown()
 
-            # Phase C — Profil détecté + critères adaptatifs
-            with gr.Row():
-                with gr.Column(scale=1):
-                    sector_detection_html = gr.HTML()
-                    sector_override_dropdown = gr.Dropdown(
-                        choices=_SECTOR_DROPDOWN_CHOICES,
-                        label="Corriger le secteur / métier",
-                        info="Si le métier détecté ne correspond pas à votre CV.",
-                        value=None,
-                        interactive=True,
-                        visible=False,  # shown once the CV is analysed
-                    )
-                with gr.Column(scale=2):
-                    sector_criteria_html = gr.HTML()
+                # Phase C — Profil détecté + critères adaptatifs
+                with gr.Row():
+                    with gr.Column(scale=1):
+                        sector_detection_html = gr.HTML()
+                        sector_override_dropdown = gr.Dropdown(
+                            choices=_SECTOR_DROPDOWN_CHOICES,
+                            label="Corriger le secteur / métier",
+                            info="Si le métier détecté ne correspond pas à votre CV.",
+                            value=None,
+                            interactive=True,
+                            visible=False,  # shown once the CV is analysed
+                        )
+                    with gr.Column(scale=2):
+                        sector_criteria_html = gr.HTML()
 
         # ── Onglet 2 : Recherche d'offres ─────────────────────────────────────
         with gr.Tab("🔍 Recherche d'offres"):
@@ -1718,7 +1905,7 @@ with gr.Blocks(
                     region_dropdown = gr.Dropdown(
                         choices=FRANCE_REGIONS,
                         label="Région",
-                        info="Remplace la ville lue sur votre CV.",
+                        info=_REGION_INFO_DEFAULT,
                         value=None,
                     )
                     search_btn = gr.Button(
@@ -1744,15 +1931,19 @@ with gr.Blocks(
 
             job_slots = []
             for _ in range(MAX_JOB_RESULTS):
-                with gr.Group(visible=False) as group:
-                    job_md = gr.Markdown()
-                    slot_analyze_btn = gr.Button(
-                        "🔎 Analyser cette offre",
-                        size="sm",
-                        visible=False,
-                        elem_classes=["analyze-outline"],
-                    )
-                    slot_feedback_md = gr.Markdown(visible=False)
+                with gr.Group(visible=False, elem_classes=["job-slot"]) as group:
+                    # Offer card, its secondary action on the right.
+                    with gr.Row(equal_height=False, elem_classes=["job-slot-row"]):
+                        job_md = gr.Markdown(elem_classes=["job-slot-card"])
+                        slot_analyze_btn = gr.Button(
+                            "🔎 Analyser cette offre",
+                            size="sm",
+                            visible=False,
+                            scale=0,
+                            min_width=190,
+                            elem_classes=["analyze-outline", "job-slot-action"],
+                        )
+                    slot_feedback_md = gr.Markdown(visible=False, elem_classes=["job-slot-feedback"])
                 job_slots.append((group, job_md, slot_analyze_btn, slot_feedback_md))
 
     # ── Câblage des événements ────────────────────────────────────────────────
@@ -1789,17 +1980,31 @@ with gr.Blocks(
         outputs=[suggest_titles_btn, search_btn, title_hint_md],
         show_progress="hidden",
     )
+    _analysis_finished = dict(
+        fn=on_analysis_finished,
+        inputs=[parsed_cv_state, quality_md],
+        outputs=[pipeline_accordion, results_column, region_dropdown],
+        show_progress="hidden",
+    )
     cv_input.upload(
+        fn=on_analysis_started,
+        inputs=[cv_input],
+        outputs=[pipeline_accordion, results_column],
+        show_progress="hidden",
+    ).then(
         fn=on_cv_upload,
         inputs=[cv_input, vision_calls_state, consent_checkbox],
         outputs=_upload_outputs,
-    ).then(**_titles_controls)
-    cv_input.clear(fn=on_cv_clear, outputs=_upload_outputs).then(**_titles_controls)
+    ).then(**_analysis_finished).then(**_titles_controls)
+    cv_input.clear(fn=on_cv_clear, outputs=_upload_outputs).then(**_analysis_finished).then(
+        **_titles_controls
+    )
 
     sector_override_dropdown.change(
         fn=on_sector_override,
         inputs=[sector_override_dropdown, normalized_cv_state, parsed_cv_state],
-        outputs=[sector_detection_html, sector_criteria_html, sector_result_state, quality_report_state],
+        outputs=[sector_detection_html, sector_criteria_html, sector_result_state, quality_report_state,
+                 metrics_html],
     )
 
     _search_outputs = [
@@ -1837,7 +2042,7 @@ with gr.Blocks(
         fn=on_consent_change,
         inputs=[consent_checkbox],
         outputs=[cv_input, upload_hint_md, *_upload_outputs, *_search_outputs],
-    )
+    ).then(**_analysis_finished).then(**_titles_controls)
 
     _filter_outputs = []
     for group, job_md, slot_analyze_btn, slot_feedback_md in job_slots:
@@ -1870,4 +2075,5 @@ with gr.Blocks(
     )
 
 if __name__ == "__main__":
-    demo.launch(server_name="0.0.0.0", server_port=7860)
+    # show_api=False: no « Use via API » link in the footer.
+    demo.launch(server_name="0.0.0.0", server_port=7860, show_api=False)

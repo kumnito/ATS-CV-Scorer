@@ -28,7 +28,7 @@ _CRITERION_DEFS: dict[str, tuple[str, str, list[str]]] = {
     "eval_skills_sector":    ("Compétences sectorielles",            "has_sector_skills",     []),
     "eval_metrics":          ("Résultats chiffrés",                  "has_metrics",           []),
     "eval_projects":         ("Projets réalisés",                    "has_projects",          []),
-    "eval_profile_keywords": ("Mots-clés métier",                    "has_profile_keywords",  []),
+    "eval_profile_keywords": ("Mots-clés du métier",                 "has_profile_keywords",  []),
     "eval_habilitations":    ("Habilitations & certifications",      "has_habilitations",     ["habilitation", "certification", "permis"]),
     "eval_languages":        ("Langues étrangères",                  "has_languages",         ["anglais", "espagnol", "allemand"]),
 }

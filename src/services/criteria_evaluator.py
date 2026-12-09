@@ -37,6 +37,11 @@ _HABILITATION_KEYWORDS: list[str] = [
 # Evaluation functions
 # ---------------------------------------------------------------------------
 
+def _count(n: int, singular: str, plural: str) -> str:
+    """« 1 projet documenté », « 2 projets documentés » (no « (s) »)."""
+    return f"{n} {singular if n <= 1 else plural}"
+
+
 def _make_result(
     criterion: Criterion,
     scored: bool,
@@ -57,14 +62,14 @@ def _make_result(
 def has_experience(cv: NormalizedCV, criterion: Criterion) -> CriterionResult:
     count = len(cv.experience)
     scored = count >= 1
-    evidence = [f"{count} expérience(s) détectée(s)"] if scored else ["Aucune expérience détectée"]
+    evidence = [_count(count, "expérience détectée", "expériences détectées")] if scored else ["Aucune expérience détectée"]
     return _make_result(criterion, scored, evidence)
 
 
 def has_education(cv: NormalizedCV, criterion: Criterion) -> CriterionResult:
     count = len(cv.education)
     scored = count >= 1
-    evidence = [f"{count} formation(s) / diplôme(s) détecté(s)"] if scored else ["Aucune formation détectée"]
+    evidence = [_count(count, "formation ou diplôme détecté", "formations ou diplômes détectés")] if scored else ["Aucune formation détectée"]
     return _make_result(criterion, scored, evidence)
 
 
@@ -134,7 +139,7 @@ def has_metrics(cv: NormalizedCV, criterion: Criterion) -> CriterionResult:
 def has_projects(cv: NormalizedCV, criterion: Criterion) -> CriterionResult:
     count = len(cv.projects)
     scored = count >= 1
-    evidence = [f"{count} projet(s) documenté(s)"] if scored else ["Aucun projet documenté"]
+    evidence = [_count(count, "projet documenté", "projets documentés")] if scored else ["Aucun projet documenté"]
     return _make_result(criterion, scored, evidence)
 
 
@@ -144,9 +149,11 @@ def has_profile_keywords(cv: NormalizedCV, criterion: Criterion) -> CriterionRes
     check = (cv.raw_text + " " + " ".join(cv.skills_flat)).lower()
     found = [kw for kw in criterion.keywords if kw.lower() in check]
     scored = len(found) / len(criterion.keywords) >= 0.3
-    pct = len(found) / len(criterion.keywords)
-    evidence = [f"{len(found)}/{len(criterion.keywords)} mots-clés métier ({pct:.0%})"]
-    return _make_result(criterion, scored, evidence)
+    n = len(found)
+    evidence = [f"{n} mot{'s' if n > 1 else ''}-clé{'s' if n > 1 else ''} du métier sur {len(criterion.keywords)}"]
+    return _make_result(criterion, scored, evidence).model_copy(
+        update={"found": n, "expected": len(criterion.keywords)}
+    )
 
 
 def has_habilitations(cv: NormalizedCV, criterion: Criterion) -> CriterionResult:
@@ -160,7 +167,7 @@ def has_habilitations(cv: NormalizedCV, criterion: Criterion) -> CriterionResult
 def has_languages(cv: NormalizedCV, criterion: Criterion) -> CriterionResult:
     count = len(cv.languages)
     scored = count >= 1
-    evidence = [f"{count} langue(s) détectée(s)"] if scored else ["Aucune langue étrangère détectée"]
+    evidence = [_count(count, "langue détectée", "langues détectées")] if scored else ["Aucune langue étrangère détectée"]
     return _make_result(criterion, scored, evidence)
 
 

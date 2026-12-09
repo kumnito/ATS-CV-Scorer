@@ -86,6 +86,9 @@ def _analyse_and_search(page, prefix: str) -> None:
     time.sleep(0.6)
     _shot(page, f"{prefix}02_case_cochee", full_page=False)
     page.locator(".cv-upload input[type=file]").set_input_files(str(CV_PDF))
+    page.locator("#pipeline-accordion").wait_for(timeout=30_000)
+    time.sleep(3)
+    _shot(page, f"{prefix}03a_analyse_en_cours", full_page=False)
     page.get_by_text("Corriger le secteur / métier").wait_for(timeout=90_000)
     _wait_idle(page)
     _shot(page, f"{prefix}03_cv_analyse")
@@ -135,7 +138,7 @@ def main() -> None:
     ui._orchestrator = JobSearchOrchestrator(
         providers=[ReplayProvider(p, store, args.live) for p in real.providers]
     )
-    ui.demo.queue().launch(server_port=PORT, prevent_thread_lock=True, quiet=True)
+    ui.demo.queue().launch(server_port=PORT, prevent_thread_lock=True, quiet=True, show_api=False)
 
     from playwright.sync_api import sync_playwright
 

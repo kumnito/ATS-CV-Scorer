@@ -156,6 +156,12 @@ def _short_sources(outcomes: list[QueryOutcome], max_results: int) -> list[str]:
     return short
 
 
+def cv_location_label(parsed_cv: NormalizedCV) -> Optional[str]:
+    """Location of the CV exactly as a search would send it (None = France)."""
+    location, _ = _search_location(parsed_cv, None)
+    return location.label if location else None
+
+
 def find_matching_jobs(
     parsed_cv: NormalizedCV,
     job_search: Any,

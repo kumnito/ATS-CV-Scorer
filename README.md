@@ -210,8 +210,9 @@ Réutilise le CV déjà parsé. Pas de re-traitement PDF.
 | **Jooble** (siège en Ukraine) | International — **désactivée par défaut**, cochée par l'utilisateur dans « Sources actives » | `JOOBLE_API_KEY` (+ `JOOBLE_ENABLED_BY_DEFAULT=true` pour la pré-cocher) |
 | **France Travail** | Pôle Emploi officiel | OAuth2 client credentials (`FRANCE_TRAVAIL_CLIENT_ID` / `_SECRET`) |
 
-- Disponibilité vérifiée en parallèle (`ThreadPoolExecutor`) au chargement de l'onglet.
-- 1 ou 2 requêtes : `target_title` + un synonyme (`JOB_TITLE_SYNONYMS`) ; à défaut d'intitulé, les 3 premières compétences.
+- Disponibilité affichée au chargement de la page : Adzuna **sans appel** (clés présentes et quota restant : chaque appel compte), France Travail par son jeton OAuth2, Jooble par sa clé.
+- **Intitulés recherchés** (lot 5, `src/services/title_expansion.py`, conception et mesures : `docs/lot5_elargissement_requetes.md`) : `target_title` découpé sur `,` `/` `-` `&` `ou` (2 intitulés au plus, la seconde partie gardée seulement si elle ressemble à un métier), puis jusqu'à 4 intitulés au total avec les **équivalents** du profil le plus proche **de l'intitulé** (`SectorDetector.nearest_profile_by_title`, similarité ≥ `TITLE_MATCH_MIN`) : alias du registre, français d'abord, anglais seulement pour l'informatique et le numérique, sigles de 2 lettres et alias qui incluent les mots d'un intitulé retenu écartés. UI : étiquettes modifiables, remplies au dépôt. À défaut d'intitulé, les 3 premières compétences.
+- **Élargissement adaptatif** (`QUERY_EXPANSION_MODE=adaptive`, défaut) : les intitulés du CV partent vers toutes les sources ; les équivalents ne partent que vers la source qui a renvoyé moins de 30 offres pour l'un d'eux (une source en erreur ou hors quota n'est pas élargie). `always` : équivalents envoyés à chaque fois (comparaison). Jooble ne reçoit que le premier intitulé. Appels en parallèle (4 fils), réponses gardées une heure (`ResultCache`).
 - `RESULTS_PER_QUERY = 30` offres demandées par source et par requête (plafonds : Adzuna 50 par page, France Travail 150 par plage). Mesure : `benchmarks/measure_pagination.py` (au-delà de 30, la moyenne du top 10 ne progresse plus).
 - Localisation (`SearchLocation`, `job_providers/base.py`) : seule une localisation validée part. Adzuna et Jooble reçoivent `"59170 Croix"` (rayon 30 km), un département seul (`"Nord"`) ou la région ; France Travail le code INSEE de la commune (`commune` + `distance=30`), sinon `departement`, sinon `region`. Sans localisation validée : toute la France. Région manuelle prioritaire. France Travail : 204 = aucun résultat.
 - Déduplication par URL, seuil qualité `_MIN_SCORE_THRESHOLD = 28.5` (calibré, voir section 6), signal `few_results` si < 3 offres.
@@ -295,6 +296,7 @@ Réponse : `list[RankedJobMatch]` (job + scoring_result, triés par score décro
 - **Session feedback Claude** : max 5 appels par session Gradio.
 - **`VISION_LLM_ENABLED`** : désactivé par défaut (niveau 3 cascade off). À laisser désactivé sur le Space : voir « Confidentialité ».
 - **`CLAUDE_CALLS_LIMIT`** : quota global processus — une fois épuisé, le feedback IA est silencieusement désactivé sans casser l'extraction ni la recherche.
+- **Quota Adzuna** (`src/core/call_quota.py`) : compte en Trial Access, 1 500 appels par mois. Plafonds locaux `ADZUNA_DAILY_CALL_LIMIT=45` et `ADZUNA_MONTHLY_CALL_LIMIT=1350` (10 % de marge pour l'usage local avec la même clé, que ce compteur ne voit pas). Compteur persistant à côté de celui de Claude (`adzuna_quota.json`, dans le dossier de `CLAUDE_QUOTA_FILE`), jours et mois civils UTC, remis à zéro par un redémarrage du Space comme le quota Claude. Plafond atteint : Adzuna est ignorée sans erreur, France Travail continue, l'UI l'indique. `/health` expose les appels restants.
 
 ---
 
@@ -311,9 +313,9 @@ Le texte affiché aux utilisateurs avant le dépôt est dans `src/ui/privacy_not
 | Hugging Face (hébergeur, établi aux États-Unis) | PDF déposé, traité le temps de l'extraction puis supprimé ; analyse en mémoire (`gr.State`) | dépôt |
 | Anthropic Ireland Limited, Claude Sonnet (traitement pouvant avoir lieu aux États-Unis) | 6 000 premiers caractères du CV en lignes numérotées, **coordonnées retirées avant l'envoi** (voir ci-dessous), `job_title` nettoyé, compétences par origine, offre (2 000 caractères) et ses mots-clés, scores, critères KO | clic sur « Analyser cette offre » (+ une régénération au plus) |
 | Anthropic Ireland Limited, Claude Haiku | `job_title` nettoyé | dépôt (donc après consentement), si le secteur n'est pas détecté |
-| Adzuna | `target_title` (modifiable), code postal + commune validés (30 km), ou département, ou région ; rien si non reconnue | recherche |
-| Jooble (siège en Ukraine) | idem Adzuna | recherche, **seulement si l'utilisateur coche la source** (désactivée par défaut) |
-| France Travail | `target_title`, code INSEE de la commune (30 km), ou département, ou code région ; rien si non reconnue | recherche |
+| Adzuna | intitulés recherchés (4 au plus, étiquettes modifiables) : `target_title` découpé (« Cuisinier, chef de partie » → 2 intitulés) + intitulés équivalents du registre interne (`title_expansion`), envoyés seulement si l'intitulé rapporte moins de 30 offres de cette source ; code postal + commune validés (30 km), ou département, ou région ; rien si non reconnue | recherche (réponse identique dans l'heure : cache, pas d'appel) |
+| Jooble (siège en Ukraine) | **premier intitulé seulement**, même localisation | recherche, **seulement si l'utilisateur coche la source** (désactivée par défaut) |
+| France Travail | mêmes intitulés qu'Adzuna, code INSEE de la commune (30 km), ou département, ou code région ; rien si non reconnue | recherche (cache d'une heure) |
 
 **Transferts hors de l'Union européenne** (article 13.1.f, tous mentionnés dans l'encart) :
 
@@ -339,8 +341,9 @@ Ce qui reste : le parcours (postes, entreprises, lieux et dates des postes, form
 
 - **PDF** : supprimé juste après l'extraction (`transform_then_delete`, `src/ui/upload_cleanup.py`, dans un `finally` : même si l'extraction échoue). Filet : `gr.Blocks(delete_cache=(3600, 3600))` efface toutes les heures les fichiers temporaires de plus d'une heure, donc aucun fichier ne reste plus de deux heures.
 - **Analyse** : `gr.State`, en mémoire du processus ; Gradio 4.44 l'efface une heure après la fermeture de l'onglet. Pas de base de données.
+- **Réponses des sources d'offres** : `ResultCache` (`job_providers/orchestrator.py`), une heure en mémoire, clé = empreinte SHA-256 de (source, intitulé, localisation, rayon, taille) : aucun intitulé ni localisation en clair, offres publiques seulement.
 - **Anthropic** : entrées et sorties de l'API supprimées sous 30 jours selon sa politique publiée (jusqu'à 2 ans pour un contenu signalé comme contraire à ses règles d'utilisation) ; cache de prompt de 5 minutes.
-- **Logs du Space** : ni texte du CV, ni `job_title`, ni localisation, ni requête, ni URL des fournisseurs (qui contient les clés Adzuna et Jooble) — longueurs, codes HTTP et types d'exception seulement (`describe_http_error`, `job_providers/base.py`). Les loggers `httpx`, `httpx2`, `httpcore`, `httpcore2` et `urllib3` sont au niveau WARNING (`src/core/logging_setup.py`, appelé par `app.py` et `server.py`) : à INFO, httpx écrit chaque URL de requête (recette du 2026-12-08). Test : `tests/test_logging_setup.py`.
+- **Logs du Space** : ni texte du CV, ni `job_title`, ni intitulé recherché, ni localisation, ni requête (`job_matcher | providers: …` n'écrit que des nombres), ni URL des fournisseurs (qui contient les clés Adzuna et Jooble) — longueurs, codes HTTP et types d'exception seulement (`describe_http_error`, `job_providers/base.py`). Les loggers `httpx`, `httpx2`, `httpcore`, `httpcore2` et `urllib3` sont au niveau WARNING (`src/core/logging_setup.py`, appelé par `app.py` et `server.py`) : à INFO, httpx écrit chaque URL de requête (recette du 2026-12-08). Test : `tests/test_logging_setup.py`.
 
 **Vision LLM désactivée.** `VISION_LLM_ENABLED` vaut `false` par défaut et **ne doit pas être activée sur le Space** : Vision envoie à Anthropic une image PNG de la première page entière (nom, coordonnées, photo éventuelle) **sans masquage**. Le masquage (rectangles sur les zones de contact et les images) est reporté ; l'encart annonce Vision comme désactivée. Pour un CV scanné, l'extraction s'arrête à l'OCR Tesseract.
 

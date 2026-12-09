@@ -1,12 +1,19 @@
+import logging
+
+import pytest
+
 from src.core.schemas import JobListing, NormalizedCV, ScoreBreakdown, ScoringResult
 from src.services.job_matcher import (
+    EXPANSION_ADAPTIVE,
+    EXPANSION_ALWAYS,
     JobSearchResult,
     _build_query,
     _build_queries,
-    _find_synonym_queries,
     _trim_title_for_query,
     find_matching_jobs,
 )
+from src.services.job_providers.orchestrator import QueryOutcome
+from src.services.title_expansion import TitlePlan
 
 _BREAKDOWN = ScoreBreakdown(
     semantic_similarity=0.5, keyword_match=0.5, structure_completeness=0.5
@@ -24,6 +31,10 @@ def _job(title: str = "ML Engineer", location: str = "Lille", url: str | None = 
 
 
 class _FakeJobSearch:
+    """One source ("adzuna") unless told otherwise; answers keyed by location label."""
+
+    provider_names = ["adzuna"]
+
     def __init__(self, by_location: dict[str | None, list[JobListing]]):
         self.by_location = by_location
         self.calls: list[tuple[str, str | None, int | None]] = []
@@ -33,6 +44,42 @@ class _FakeJobSearch:
         label = location.label if location is not None else None
         self.calls.append((query, label, distance))
         return self.by_location.get(label, [])
+
+    def search_many(self, calls, location=None, distance=None, max_results=20):
+        return [
+            QueryOutcome(query, provider, self.search(query, location, distance, max_results, [provider]))
+            for query, provider in calls
+        ]
+
+
+class _ScriptedSearch:
+    """Answers per (title, source): number of offers, or a status ("error", "quota")."""
+
+    def __init__(self, answers: dict[tuple[str, str], object], providers=("adzuna", "france_travail")):
+        self.answers = answers
+        self.provider_names = list(providers)
+        self.batches: list[list[tuple[str, str]]] = []
+
+    def search_many(self, calls, location=None, distance=None, max_results=20):
+        self.batches.append(list(calls))
+        out = []
+        for query, provider in calls:
+            answer = self.answers.get((query, provider), 0)
+            if isinstance(answer, str):
+                out.append(QueryOutcome(query, provider, [], answer))
+                continue
+            listings = [
+                _job(title=query, url=f"https://example.com/{provider}/{query}/{i}")
+                for i in range(answer)
+            ]
+            for listing in listings:
+                listing.source = provider
+            out.append(QueryOutcome(query, provider, listings))
+        return out
+
+    @property
+    def sent(self) -> list[tuple[str, str]]:
+        return [call for batch in self.batches for call in batch]
 
 
 class _FakeScorer:
@@ -112,29 +159,6 @@ class TestTrimTitleForQuery:
         assert _trim_title_for_query("Vendeur mode homme Boutique X") == "Vendeur mode homme"
 
 
-# ── _find_synonym_queries ────────────────────────────────────────────────────
-
-class TestFindSynonymQueries:
-    def test_vendeur_returns_synonyms(self):
-        alts = _find_synonym_queries("Vendeur")
-        assert len(alts) >= 1
-        assert "conseiller de vente" in alts
-
-    def test_conseiller_de_vente_matches_vendeur_group(self):
-        # "conseiller de vente" is a synonym of "vendeur"
-        alts = _find_synonym_queries("Conseiller de vente")
-        assert "vendeur" in alts
-
-    def test_ml_engineer_maps_to_data_scientist_group(self):
-        # "ml engineer" is listed as a synonym of "data scientist"
-        alts = _find_synonym_queries("ML Engineer")
-        assert "data scientist" in alts
-
-    def test_no_exact_duplicate_in_results(self):
-        alts = _find_synonym_queries("Vendeur magasin")
-        assert all("vendeur" not in a.lower() for a in alts if a == "vendeur")
-
-
 # ── _build_queries ───────────────────────────────────────────────────────────
 
 class TestBuildQueries:
@@ -144,11 +168,14 @@ class TestBuildQueries:
         queries = _build_queries(cv)
         assert queries[0] == "ML Engineer"
 
-    def test_adds_synonym_for_vendeur(self):
-        cv = _parsed_cv(job_title="Vendeur")
-        queries = _build_queries(cv)
-        assert len(queries) >= 2
-        assert queries[0] == "Vendeur"
+    def test_no_synonym_from_a_hard_coded_list(self):
+        # Lot 5: equivalents come from a TitlePlan (registry), never from
+        # JOB_TITLE_SYNONYMS (which sent "ml engineer" for a data scientist).
+        assert _build_queries(_parsed_cv(job_title="Data Scientist")) == ["Data Scientist"]
+
+    def test_splits_a_title_holding_two(self):
+        cv = _parsed_cv(job_title="Cuisinier, chef de partie")
+        assert _build_queries(cv) == ["Cuisinier", "chef de partie"]
 
     def test_never_adds_the_sector_read_in_past_positions(self):
         # Recette RGPD 2026-12-08: "AI Engineer transport" for a former
@@ -356,12 +383,12 @@ def test_find_matching_jobs_returns_all_when_none_above_threshold():
     assert result.few_results is True
 
 
-def test_find_matching_jobs_adds_synonym_queries_for_vendeur():
-    cv = _parsed_cv(job_title="Vendeur", location="Lyon", postal_code=None)
-    job_search = _FakeJobSearch({"69001 Lyon": [_job(title="Employé commercial")]})
+def test_find_matching_jobs_sends_both_parts_of_a_split_title():
+    cv = _parsed_cv(job_title="Cuisinier, chef de partie", location="Lyon", postal_code=None)
+    job_search = _FakeJobSearch({"69001 Lyon": [_job(title="Commis")]})
     result = find_matching_jobs(cv, job_search, _FakeScorer())
-    assert len(result.queries_used) > 1
-    assert len(job_search.calls) > 1
+    assert result.queries_used == ["Cuisinier", "chef de partie"]
+    assert [call[0] for call in job_search.calls] == ["Cuisinier", "chef de partie"]
 
 
 # ── active_providers / source_counts / duplicates_removed ──────────────────
@@ -393,7 +420,7 @@ def test_find_matching_jobs_computes_duplicates_removed():
     # Same job repeated across the multi-query results -> deduplicated, counted.
     shared_url = "https://example.com/job/shared"
     job = _job(url=shared_url)
-    cv = _parsed_cv(job_title="Vendeur", sector="magasin")
+    cv = _parsed_cv(job_title="Vendeur, conseiller de vente", sector="magasin")
     job_search = _FakeJobSearch({"59170 Croix": [job]})
 
     result = find_matching_jobs(cv, job_search, _FakeScorer())
@@ -414,3 +441,105 @@ def test_min_score_threshold_follows_the_calibrated_scale():
 
     assert job_matcher._MIN_SCORE_THRESHOLD == MATCH_SCORE_MIN == 28.5
     assert MATCH_SCORE_MIN < MATCH_SCORE_GOOD
+
+
+# ── Lot 5 : élargissement adaptatif des intitulés ───────────────────────────
+
+_PLAN = TitlePlan(primary=["AI Engineer"], equivalents=["ingénieur IA", "ingénieur machine learning"])
+
+
+def _run(search, plan=_PLAN, mode=EXPANSION_ADAPTIVE, **kwargs):
+    return find_matching_jobs(
+        _parsed_cv(job_title="AI Engineer"), search, _FakeScorer(),
+        title_plan=plan, expansion_mode=mode, **kwargs,
+    )
+
+
+def test_adaptive_sends_no_equivalent_when_every_source_is_full():
+    search = _ScriptedSearch({("AI Engineer", "adzuna"): 30, ("AI Engineer", "france_travail"): 30})
+    result = _run(search)
+    assert search.sent == [("AI Engineer", "adzuna"), ("AI Engineer", "france_travail")]
+    assert result.expanded is False
+    assert result.title_counts == [("AI Engineer", 60), ("ingénieur IA", None),
+                                   ("ingénieur machine learning", None)]
+    assert result.queries_used == ["AI Engineer"]
+
+
+def test_adaptive_sends_equivalents_only_to_the_short_source():
+    # Adzuna full, France Travail short: equivalents go to France Travail only
+    # (saves the Adzuna quota).
+    search = _ScriptedSearch({("AI Engineer", "adzuna"): 30, ("AI Engineer", "france_travail"): 3,
+                              ("ingénieur IA", "france_travail"): 12})
+    result = _run(search)
+    assert search.batches[1] == [("ingénieur IA", "france_travail"),
+                                 ("ingénieur machine learning", "france_travail")]
+    assert result.expanded is True
+    assert result.provider_calls == {"adzuna": 1, "france_travail": 3}
+    assert dict(result.title_counts)["ingénieur IA"] == 12
+
+
+def test_adaptive_does_not_expand_a_source_in_error_or_over_quota():
+    search = _ScriptedSearch({("AI Engineer", "adzuna"): "quota", ("AI Engineer", "france_travail"): "error"})
+    result = _run(search)
+    assert len(search.batches) == 1
+    assert result.expanded is False
+    assert result.quota_skipped == ["adzuna"]
+    # Over quota: no request sent, not counted as a call.
+    assert result.provider_calls == {"france_travail": 1}
+
+
+def test_always_mode_sends_every_title_to_every_source_in_one_batch():
+    search = _ScriptedSearch({})
+    result = _run(search, mode=EXPANSION_ALWAYS)
+    assert len(search.batches) == 1
+    assert len(search.sent) == 6
+    assert result.expanded is True
+
+
+def test_mode_defaults_to_the_setting(monkeypatch):
+    from src.services import job_matcher
+
+    monkeypatch.setattr(job_matcher.settings, "query_expansion_mode", EXPANSION_ALWAYS)
+    search = _ScriptedSearch({})
+    find_matching_jobs(_parsed_cv(job_title="AI Engineer"), search, _FakeScorer(), title_plan=_PLAN)
+    assert len(search.sent) == 6
+
+
+def test_jooble_only_receives_the_first_title():
+    plan = TitlePlan(primary=["Cuisinier", "chef de partie"], equivalents=["commis de cuisine"])
+    search = _ScriptedSearch({}, providers=("adzuna", "jooble"))
+    _run(search, plan=plan, mode=EXPANSION_ALWAYS)
+    assert [q for q, p in search.sent if p == "jooble"] == ["Cuisinier"]
+
+
+def test_title_counts_follow_plan_order_after_deduplication():
+    search = _ScriptedSearch({("AI Engineer", "adzuna"): 2, ("AI Engineer", "france_travail"): 1})
+    result = _run(search, plan=TitlePlan(primary=["AI Engineer"]))
+    assert result.title_counts == [("AI Engineer", 3)]
+
+
+def test_cached_answers_are_not_counted_as_calls():
+    class _Cached(_ScriptedSearch):
+        def search_many(self, calls, **kwargs):
+            return [QueryOutcome(q, p, [], "cached") for q, p in calls]
+
+    result = _run(_Cached({}), plan=TitlePlan(primary=["AI Engineer"]))
+    assert result.provider_calls == {}
+    assert result.cached_calls == 2
+
+
+def test_active_providers_limit_the_sources_called():
+    search = _ScriptedSearch({})
+    _run(search, plan=TitlePlan(primary=["AI Engineer"]), active_providers=["france_travail"])
+    assert search.sent == [("AI Engineer", "france_travail")]
+
+
+@pytest.mark.parametrize("mode", [EXPANSION_ADAPTIVE, EXPANSION_ALWAYS])
+def test_provider_log_writes_numbers_only(caplog, mode):
+    search = _ScriptedSearch({("AI Engineer", "adzuna"): 1})
+    with caplog.at_level(logging.INFO, logger="src.services.job_matcher"):
+        _run(search, mode=mode)
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    assert "job_matcher | providers:" in logged
+    for title in ("AI Engineer", "ingénieur", "Croix", "59170"):
+        assert title not in logged

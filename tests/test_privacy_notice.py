@@ -69,3 +69,14 @@ def test_notice_matches_the_pseudonymised_flow():
         assert placeholder in PRIVACY_DETAILS_MD
     assert "Anthropic Ireland Limited" in CONSENT_LABEL
     assert "https://www.cnil.fr" in PRIVACY_DETAILS_MD
+
+
+def test_notice_states_equivalent_titles_and_jooble_first_title_only():
+    # Lot 5: several titles may leave, from an internal list, never from the CV.
+
+    for text in (PRIVACY_SUMMARY_MD, PRIVACY_DETAILS_MD):
+        assert "intitulés équivalents" in text
+        assert "liste interne de métiers" in text
+    assert "premier intitulé" in PRIVACY_SUMMARY_MD
+    assert "**le premier intitulé seulement**" in PRIVACY_DETAILS_MD
+    assert "une heure en mémoire du serveur" in PRIVACY_DETAILS_MD

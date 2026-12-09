@@ -314,16 +314,6 @@ METRIC_PATTERNS: list[re.Pattern] = [
     re.compile(r"\d+\s*k\b|\d{4,}"),
 ]
 
-# Job title synonyms — maps a canonical title fragment to alternative search terms.
-# Used by job_matcher._build_queries() to diversify Adzuna queries.
-JOB_TITLE_SYNONYMS: dict[str, list[str]] = {
-    "vendeur": ["conseiller de vente", "commercial terrain", "chargé de clientèle", "attaché commercial"],
-    "développeur": ["software engineer", "ingénieur logiciel", "programmeur"],
-    "data scientist": ["ml engineer", "ingénieur machine learning", "analyste data"],
-    "conducteur": ["chauffeur", "transporteur", "livreur"],
-    "opérateur": ["technicien de production", "agent de fabrication", "conducteur de ligne"],
-}
-
 # Sector keywords — maps keyword lists to a sector label added to Adzuna queries.
 # Scanned against experience text (titles + company + bullets) for sector enrichment.
 SECTOR_KEYWORDS: list[tuple[list[str], str]] = [

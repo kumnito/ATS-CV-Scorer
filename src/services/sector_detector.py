@@ -122,6 +122,23 @@ class SectorDetector:
                 result[pid] = float(sims[i])
         return result
 
+    def nearest_profile_by_title(self, title: str) -> tuple[Optional[str], float]:
+        """(profile_id, cosine similarity) of the alias closest to a job title.
+
+        Used to suggest equivalent search titles: the title typed or kept by
+        the user decides the profile, not the whole CV. No n-gram windows: the
+        title is already cleaned. (None, 0.0) for an empty title.
+        """
+        if not title or not title.strip():
+            return None, 0.0
+        self._ensure_aliases_matrix()
+        if self._aliases_matrix is None or len(self._aliases_matrix) == 0:
+            return None, 0.0
+        emb = self._get_model().encode([title.strip()], convert_to_numpy=True)
+        sims = cosine_similarity(emb, self._aliases_matrix)[0]
+        best = int(np.argmax(sims))
+        return self._alias_profile_ids[best], float(sims[best])
+
     # ------------------------------------------------------------------
     # Skills scoring — keyword presence in skills_flat + skills section
     # ------------------------------------------------------------------

@@ -1123,8 +1123,10 @@ _PROFILE_SPECS: list[tuple] = [
     (
         "ml_engineer", "informatique_digital",
         "Machine Learning Engineer",
-        ["machine learning engineer", "ingénieur machine learning",
-         "ingénieur IA", "ML engineer", "ingénieur apprentissage automatique",
+        # "ingénieur IA" first: the most productive search title on the French
+        # market (lot 5, docs/lot5_elargissement_requetes.md).
+        ["ingénieur IA", "machine learning engineer", "ingénieur machine learning",
+         "ML engineer", "ingénieur apprentissage automatique",
          "ai engineer", "mlops engineer"],
         # mlflow, kubeflow are specific to ML engineering vs. data science
         ["mlflow", "kubeflow", "pipeline mlops", "déploiement modèle",

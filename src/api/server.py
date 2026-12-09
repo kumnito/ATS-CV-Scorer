@@ -7,6 +7,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.core.budget_guard import budget_guard
+from src.core.call_quota import adzuna_quota
 from src.core.config import settings
 from src.core.lexicons import init_lexicons
 from src.core.logging_setup import quiet_http_loggers
@@ -26,6 +27,7 @@ from src.services.job_providers.orchestrator import JobSearchOrchestrator
 from src.services.nlp_pipeline import NLPPipeline
 from src.services.sector_detector import SectorDetector
 from src.services.semantic_scorer import SemanticScorer
+from src.services.title_expansion import build_title_plan, plan_from_selection
 
 app = FastAPI(title="ATS CV Scorer API", version="0.3.0")
 app.add_middleware(
@@ -49,6 +51,7 @@ _orchestrator = JobSearchOrchestrator(providers=[
         app_id=settings.adzuna_id,
         app_key=settings.adzuna_api_key,
         country=settings.adzuna_country,
+        quota=adzuna_quota(),
     ),
     JoobleProvider(api_key=settings.jooble_api_key),
 ])
@@ -56,7 +59,13 @@ _orchestrator = JobSearchOrchestrator(providers=[
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "claude_budget_remaining": budget_guard.get_remaining()}
+    day_left, month_left = adzuna_quota().remaining()
+    return {
+        "status": "ok",
+        "claude_budget_remaining": budget_guard.get_remaining(),
+        "adzuna_calls_remaining_today": day_left,
+        "adzuna_calls_remaining_month": month_left,
+    }
 
 
 @contextlib.asynccontextmanager
@@ -142,6 +151,11 @@ async def find_jobs(
         description="Job listings requested from each source for each query "
         "(Adzuna caps at 50, France Travail at 150)",
     ),
+    titles: list[str] | None = Form(
+        None,
+        description="Job titles to search (4 at most). Default: the title of the CV "
+        "and up to 3 equivalent titles from the internal profile registry",
+    ),
 ):
     async with _tmp_pdf(cv_file) as tmp_path:
         normalized_cv = _cv_transformer.transform(tmp_path)
@@ -149,11 +163,17 @@ async def find_jobs(
             raise HTTPException(status_code=422, detail="Could not extract text from PDF.")
 
         parsed_cv = _nlp_pipeline.parse_normalized(normalized_cv)
+        plan = build_title_plan(
+            parsed_cv.target_title or "", _sector_detector.nearest_profile_by_title
+        )
+        if titles:
+            plan = plan_from_selection(titles, known_equivalents=plan.equivalents)
         result = find_matching_jobs(
             parsed_cv,
             _orchestrator,
             _semantic_scorer,
             max_results=max_results,
             active_providers=default_active_providers(settings),
+            title_plan=plan if plan.primary else None,
         )
         return result.matches

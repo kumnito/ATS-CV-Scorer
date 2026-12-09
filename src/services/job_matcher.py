@@ -1,5 +1,4 @@
 import logging
-import re
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -8,20 +7,24 @@ from typing import Any, Optional
 import numpy as np
 
 from src.core import geo
+from src.core.config import settings
 from src.core.geo import REGION_CODES
-from src.core.lexicons import JOB_TITLE_RE, JOB_TITLE_SYNONYMS
 from src.core.schemas import NormalizedCV, RankedJobMatch
 from src.services.job_providers.base import SearchLocation
+from src.services.job_providers.orchestrator import (
+    STATUS_CACHED,
+    STATUS_ERROR,
+    STATUS_QUOTA,
+    QueryOutcome,
+)
 from src.services.semantic_scorer import MATCH_SCORE_MIN, SemanticScorer
+from src.services.title_expansion import (
+    TitlePlan,
+    _trim_title_for_query,  # noqa: F401 — re-exported (tests, benchmarks)
+    split_titles,
+)
 
 logger = logging.getLogger(__name__)
-
-# Seniority qualifiers narrow Adzuna's `what` search too aggressively
-# (e.g. "ML Engineer Junior" returns 0 results where "ML Engineer" returns many).
-# Stripped only from the *search query* — NormalizedCV.job_title keeps the full title.
-_SENIORITY_RE = re.compile(
-    r"\b(junior|senior|lead|principal|staff|intern|associate)\b", re.IGNORECASE
-)
 
 # The 13 metropolitan French regions, offered as a manual choice that takes
 # priority over the CV location (validated list: geo.REGION_CODES).
@@ -46,6 +49,15 @@ _MIN_SCORE_THRESHOLD = MATCH_SCORE_MIN
 # a "few results" warning inviting the user to broaden their search.
 _FEW_RESULTS_THRESHOLD = 3
 
+# Equivalent titles (lot 5): "adaptive" sends them only to the sources that
+# returned fewer than max_results offers for a primary title; "always" sends
+# them to every source (kept to compare in the recette).
+EXPANSION_ADAPTIVE = "adaptive"
+EXPANSION_ALWAYS = "always"
+
+# Jooble (opt-in, ~500 calls per key in all) only receives the first title.
+_FIRST_TITLE_ONLY = {"jooble"}
+
 
 @dataclass
 class JobSearchResult:
@@ -56,60 +68,39 @@ class JobSearchResult:
     few_results: bool = False
     source_counts: dict[str, int] = field(default_factory=dict)
     duplicates_removed: int = 0
-
-
-def _trim_title_for_query(title: str) -> str:
-    """Drop trailing company name from a job title string.
-
-    Keeps words up to the last job-title keyword + 2 following words, which
-    covers most patterns like "Conseiller de vente Sandro" → "Conseiller de
-    vente" or "ML Engineer ACME Corp" → "ML Engineer ACME" (acceptable).
-    Falls back to the full title if no keyword is found.
-    """
-    words = title.split()
-    last_kw = max(
-        (i for i, w in enumerate(words) if JOB_TITLE_RE.search(w)),
-        default=len(words) - 1,
-    )
-    return " ".join(words[: last_kw + 3])
+    # Lot 5 — per title, in plan order: new offers it brought after
+    # deduplication, None when it was not sent (enough offers already).
+    title_counts: list[tuple[str, Optional[int]]] = field(default_factory=list)
+    provider_calls: dict[str, int] = field(default_factory=dict)  # requests actually sent
+    cached_calls: int = 0
+    error_calls: dict[str, int] = field(default_factory=dict)    # calls that failed, per source
+    quota_skipped: list[str] = field(default_factory=list)       # sources over their quota
+    expanded: bool = False                                        # equivalents were sent
+    providers_ms: float = 0.0                                     # network phase duration
 
 
 def _build_query(parsed_cv: NormalizedCV) -> str:
     """Base query: the title aimed for (header or typed by the user), never a
     past position; the first three skills when the CV states no title."""
+    primary = _primary_titles(parsed_cv)
+    return primary[0] if primary else ""
+
+
+def _primary_titles(parsed_cv: NormalizedCV) -> list[str]:
+    """Title(s) aimed for, split when it holds two; else the first 3 skills."""
     if parsed_cv.target_title:
-        cleaned = _SENIORITY_RE.sub("", parsed_cv.target_title)
-        cleaned = _trim_title_for_query(re.sub(r"\s+", " ", cleaned).strip())
-        if cleaned:
-            return cleaned
-    return " ".join(parsed_cv.skills_flat[:3])
-
-
-def _find_synonym_queries(title: str) -> list[str]:
-    """Return up to 2 alternative queries from JOB_TITLE_SYNONYMS for the given title."""
-    title_lower = title.lower()
-    for canonical, synonyms in JOB_TITLE_SYNONYMS.items():
-        if canonical in title_lower or any(s in title_lower for s in synonyms):
-            return [t for t in [canonical] + synonyms if t.lower() not in title_lower][:2]
-    return []
+        titles = split_titles(parsed_cv.target_title)
+        if titles:
+            return titles
+    skills = " ".join(parsed_cv.skills_flat[:3]).strip()
+    return [skills] if skills else []
 
 
 def _build_queries(parsed_cv: NormalizedCV) -> list[str]:
-    """1–2 queries: the base title and a synonym of it.
-
-    No sector variant: ``NormalizedCV.sector`` is read in the past positions
-    ("AI Engineer transport" for a former transport manager).
-    """
-    base = _build_query(parsed_cv)
-    if not base:
-        return []
-
-    queries = [base]
-    if parsed_cv.target_title:
-        alts = _find_synonym_queries(parsed_cv.target_title)
-        if alts and alts[0] not in queries:
-            queries.append(alts[0])
-    return queries
+    """Primary titles of the CV (1 or 2). No sector variant: ``NormalizedCV.sector``
+    is read in the past positions ("AI Engineer transport" for a former
+    transport manager). Equivalent titles come from a TitlePlan."""
+    return _primary_titles(parsed_cv)
 
 
 def _search_location(
@@ -135,6 +126,28 @@ def _search_location(
     return SearchLocation.from_validated(place), radius
 
 
+def _calls(titles: list[str], providers: list[str], first_title: str) -> list[tuple[str, str]]:
+    return [
+        (title, provider)
+        for title in titles
+        for provider in providers
+        if provider not in _FIRST_TITLE_ONLY or title == first_title
+    ]
+
+
+def _short_sources(outcomes: list[QueryOutcome], max_results: int) -> list[str]:
+    """Sources that answered a primary title with fewer offers than requested.
+
+    A source in error or over its quota is not short: sending it more titles
+    would only repeat the failure (or spend quota on a 503).
+    """
+    short: list[str] = []
+    for o in outcomes:
+        if o.answered and len(o.listings) < max_results and o.provider not in short:
+            short.append(o.provider)
+    return short
+
+
 def find_matching_jobs(
     parsed_cv: NormalizedCV,
     job_search: Any,
@@ -143,32 +156,77 @@ def find_matching_jobs(
     region: str | None = None,
     cv_embedding: Optional[np.ndarray] = None,
     active_providers: Optional[list[str]] = None,
+    title_plan: Optional[TitlePlan] = None,
+    expansion_mode: Optional[str] = None,
 ) -> JobSearchResult:
-    queries = _build_queries(parsed_cv)
-    if not queries:
+    """Search the sources with the titles of `title_plan` and rank the offers.
+
+    Without a plan: the primary titles of the CV, no equivalent. Primary
+    titles go to every active source (Jooble: the first one only). Equivalents
+    go, in "adaptive" mode, only to the sources that returned fewer than
+    `max_results` offers for a primary title; in "always" mode to all.
+    """
+    plan = title_plan if title_plan is not None else TitlePlan(primary=_primary_titles(parsed_cv))
+    if not plan.primary:
         return JobSearchResult(matches=[], queries_used=[], location_used=None)
+    mode = expansion_mode or settings.query_expansion_mode
 
     location, distance = _search_location(parsed_cv, region)
+    providers = list(active_providers) if active_providers is not None else list(job_search.provider_names)
+    first = plan.primary[0]
 
-    # Run each query and collect unique listings by URL
+    def run(calls: list[tuple[str, str]]) -> list[QueryOutcome]:
+        if not calls:
+            return []
+        return job_search.search_many(calls, location=location, distance=distance, max_results=max_results)
+
+    t_net = time.perf_counter()
+    expandable = [p for p in providers if p not in _FIRST_TITLE_ONLY]
+    if mode == EXPANSION_ALWAYS:
+        outcomes = run(_calls(plan.all, providers, first))
+        targets = expandable if plan.equivalents else []
+    else:
+        outcomes = run(_calls(plan.primary, providers, first))
+        targets = [p for p in _short_sources(outcomes, max_results) if p in expandable]
+        if plan.equivalents and targets:
+            outcomes += run(_calls(plan.equivalents, targets, first))
+    providers_ms = (time.perf_counter() - t_net) * 1000
+    expanded = bool(plan.equivalents and targets)
+
+    # Merge in plan order (title, then source), whatever order the calls ended in.
+    by_call = {(o.query, o.provider): o for o in outcomes}
     seen_urls: set[str] = set()
     all_listings = []
-
+    title_counts: list[tuple[str, Optional[int]]] = []
     total_listings_seen = 0
-    for query in queries:
-        listings = job_search.search(
-            query=query,
-            location=location,
-            distance=distance,
-            max_results=max_results,
-            active_providers=active_providers,
-        )
-        total_listings_seen += len(listings)
-        for listing in listings:
-            if listing.url not in seen_urls:
-                seen_urls.add(listing.url)
-                all_listings.append(listing)
+    for title in plan.all:
+        sent = [by_call[(title, p)] for p in providers if (title, p) in by_call]
+        if not sent:
+            title_counts.append((title, None))
+            continue
+        new = 0
+        for outcome in sent:
+            total_listings_seen += len(outcome.listings)
+            for listing in outcome.listings:
+                if listing.url not in seen_urls:
+                    seen_urls.add(listing.url)
+                    all_listings.append(listing)
+                    new += 1
+        title_counts.append((title, new))
     duplicates_removed = total_listings_seen - len(all_listings)
+    queries_used = [t for t, n in title_counts if n is not None]
+    provider_calls = dict(Counter(o.provider for o in outcomes if o.status not in (STATUS_CACHED, STATUS_QUOTA)))
+    cached_calls = sum(o.status == STATUS_CACHED for o in outcomes)
+    error_calls = dict(Counter(o.provider for o in outcomes if o.status == STATUS_ERROR))
+    quota_skipped = sorted({o.provider for o in outcomes if o.status == STATUS_QUOTA})
+
+    # Numbers only: never a title, a location or an offer (RGPD recette 2026-12-08).
+    logger.info(
+        "job_matcher | providers: mode=%s titles=%d+%d sent=%d expanded=%s calls=%s "
+        "errors=%s cached=%d quota_skipped=%s in %.0f ms",
+        mode, len(plan.primary), len(plan.equivalents), len(queries_used), expanded,
+        provider_calls, error_calls, cached_calls, quota_skipped, providers_ms,
+    )
 
     # Score all unique listings in a single batch encoding pass
     if cv_embedding is None:
@@ -203,10 +261,17 @@ def find_matching_jobs(
 
     return JobSearchResult(
         matches=final_matches,
-        queries_used=queries,
+        queries_used=queries_used,
         location_used=location.label if location else None,
         radius_km=distance,
         few_results=few_results,
         source_counts=source_counts,
         duplicates_removed=duplicates_removed,
+        title_counts=title_counts,
+        provider_calls=provider_calls,
+        cached_calls=cached_calls,
+        error_calls=error_calls,
+        quota_skipped=quota_skipped,
+        expanded=expanded,
+        providers_ms=providers_ms,
     )

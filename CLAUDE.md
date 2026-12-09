@@ -77,6 +77,7 @@ src/
     safe_handler.py        — @safe_handler(fallback) sur dépôt, recherche, feedback : exception imprévue →
                              log « type + fichier:ligne », sorties de repli, message générique
     search_summary.py      — barre de synthèse des résultats (offres · fortes · partielles, pastille par intitulé)
+    cv_overview.py         — vue d'ensemble : score pour le métier, mots-clés du métier, durées, état de lecture
     pipeline_diagram.py    — schéma pipeline animé (HTML/CSS/SVG) + BRIDGE_JS
                              get_pipeline_html() rendu unique · get_stage_signal() canal JS
 app.py                     — UI Gradio (point d'entrée HF Spaces)
@@ -116,6 +117,12 @@ benchmarks/
 - **Textes visibles courts** : 1 phrase pour une accroche, 2 lignes au plus pour une aide ; le détail va dans un accordéon.
 - **Pas de jargon technique** dans les textes destinés à l'utilisateur (ni « API », « quota », « parseur », « sémantique »…).
 - **Hiérarchie** : titre, sous-titre, contenu ; l'important en évidence (nombres, statuts), le secondaire en petit et en gris (`--app-text-secondary`).
+- **Système de titres** (CSS « Système de titres » dans `app.py`), sans exception :
+  - **Niveau 1** : nom de l'application, une seule fois (`#hero`, 28 px, gras).
+  - **Niveau 2** : titre de section (« Vos données », « Vue d'ensemble », « Actions prioritaires », « Parcours », « Compétences repérées », « Critères du métier ») : `##` en Markdown ou `<h2 class="section-title">` en HTML, 18 px demi-gras, **casse de phrase, sans emoji**. Jamais `###` ni `#` ailleurs (la CSS ramène h3 au niveau 2 par sécurité).
+  - **Niveau 3** : étiquette dans une carte (« MÉTIER DÉTECTÉ », « OBLIGATOIRES », libellés des cartes de chiffres, catégories de compétences) : `.section-label` (ou `.metric-label`, `.criteria-section-title`), 11 px gras, **capitales** par CSS (écrire le texte en casse de phrase), gris secondaire, sans emoji.
+  - **Emoji** : jamais dans un titre ni une étiquette. Admis : un en tête d'onglet ou de bouton (« 🔍 Rechercher des offres »), les marqueurs d'état en début de ligne (✓, ⚠️, 🔒, ✏️) et les pictogrammes de contenu (📍 lieu).
+- **Un seul score principal par écran** : le « score pour ce métier » (`cv_overview.job_score`, total des critères) ; la qualité de rédaction (`ProfileStrength`) n'apparaît qu'en secondaire. Une seule mesure des mots-clés, en clair : « 2 mots-clés du métier sur 14 ». Durées accordées (« 1 an », « 8 ans »), jamais « an(s) » ni « (s) ».
 - **États désactivés visibles et expliqués en une phrase** (dépôt verrouillé → « Cochez la case… » ; recherche sans intitulé → « Ajoutez au moins un intitulé… »).
 - **Couleurs** : celles des badges existants (indigo `--app-badge-*`, correspondance `#22c55e` / `#f59e0b` et leurs teintes de texte `--match-strong-text` / `--match-partial-text`) ; contraste ≥ 4,5:1 (le gris « subdued » du thème clair, slate-400, n'y arrive pas : `--app-text-secondary` = slate-500) ; lisible sur mobile (390 px).
 - **Vérification visuelle obligatoire** avant de rendre compte d'un changement d'UI : `.venv/bin/python benchmarks/ui_screenshots.py` (Playwright, Chromium headless, `make install-dev` puis `python -m playwright install chromium`), regarder chaque capture de `benchmarks/private/ui/` (non suivi) et la confronter à ces règles. Le premier passage interroge les sources (≈ 5 appels Adzuna, comptés par `call_quota`) puis rejoue `offers_replay.json` ; `--live` pour des appels réels. Polices emoji absentes de WSL : `~/.local/share/fonts/NotoColorEmoji.ttf`.

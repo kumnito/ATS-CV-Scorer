@@ -378,13 +378,13 @@ C'est le seul workflow du dépôt : les tests et le lint restent locaux (`make t
 
 Thème custom `gr.themes.Base` (indigo/slate, Inter + JetBrains Mono) + CSS injecté :
 
-- **Pipeline diagram animé** — schéma 7 blocs rendu une seule fois, mis à jour via `MutationObserver` (bridge JS injecté dans `<head>`). Connecteurs SVG `stroke-dashoffset` animés 2s/étape, transitions CSS fluides sans remplacement DOM (zero clignotement).
-- **Metric cards** — 4 cards horizontales (Lisibilité ATS, Score profil, Mots-clés, Expérience) + badge méthode extraction.
-- **Secteur détecté** — card avec profil, confiance, badges alternatives, dropdown correction manuelle.
-- **Critères adaptatifs** — grille des critères du profil détecté (✅ / ❌, poids, evidence).
-- **Skill badges** — compétences groupées par catégorie (ML / MLOps / Cloud / Data / Langages / Commerce).
-- **Timeline HTML** — dots colorés (vert expérience, indigo formation, amber trou de carrière).
-- **Job cards** — score en grand coloré par seuil (≥70 vert / ≥50 amber / <50 rouge) + pill source colorée.
+- **Schéma du traitement animé** — schéma 7 blocs rendu une seule fois, mis à jour via `MutationObserver` (bridge JS injecté dans `<head>`), connecteurs SVG `stroke-dashoffset` animés 2 s/étape. Visible pendant l'analyse, puis replié dans un accordéon « ✓ Analyse terminée — revoir les étapes ».
+- **Vue d'ensemble** (`src/ui/cv_overview.py`) — état de la lecture (« ✓ CV lu correctement », sinon un message en clair), puis 4 cartes : mise en page, **score pour ce métier** (score principal : somme des critères pondérés du métier détecté ou corrigé, le même que le total de la liste des critères), mots-clés du métier (« 2 sur 14 »), expérience. La qualité de rédaction (`ProfileStrength`, grille commune à tous les métiers) est rappelée en petit, en gris.
+- **Métier détecté** — carte avec le métier, son niveau de certitude, les autres possibilités ; correction manuelle (affichée après l'analyse), qui recalcule la vue d'ensemble.
+- **Critères du métier** — critères obligatoires et recommandés (✅ / ❌, points, preuve), total « Score pour ce métier ».
+- **Compétences repérées** — groupées par catégorie (ML / MLOps / Cloud / Data / Langages / Commerce).
+- **Parcours** — frise (vert expérience, indigo formation, orange période sans activité), durées accordées (« 1 an », « 8 ans »).
+- **Cartes d'offres** — badge « Correspondance forte / partielle » (texte en teinte foncée, contraste ≥ 4,5:1), score en petit, source, bouton secondaire « Analyser cette offre » à droite (dessous sur mobile).
 - CSS dark mode : variables Gradio natives (`--body-text-color`, `--background-fill-*`, `--border-color-*`).
 
 ---

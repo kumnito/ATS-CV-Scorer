@@ -252,3 +252,51 @@ Trial Access : 1 500 appels par mois ; plafonds locaux 1 350 par mois et 45 par 
 | Avant le lot | 1 à 2 par recherche, **+ 1 par chargement de page** | — | non plafonné |
 
 Le cache d'une heure rend gratuites les recherches répétées (même intitulés, même localisation), fréquentes quand on change seulement de filtre ou qu'on relance. Le compteur vit dans `/tmp` du Space : un redémarrage le remet à zéro, comme le quota Claude.
+
+---
+
+# Étape 2 bis — élargissement fondé sur la pertinence (2026-12-09)
+
+## Décisions
+
+1. **Règle adaptative** : on élargit si au moins une source a renvoyé moins de 30 offres (vers cette source), **ou** si, après un premier `score_many` sur les offres des intitulés du CV, moins de `EXPANSION_MIN_STRONG_MATCHES` (10, réglable) sont des correspondances fortes (≥ `MATCH_SCORE_GOOD`) : alors vers toutes les sources qui ont répondu. Une source en erreur ou hors quota n'est jamais élargie. Chaque offre n'est scorée qu'une fois (deux lots). `QUERY_EXPANSION_MODE=always` reste disponible.
+2. **Un intitulé anglais garanti** pour l'informatique et le numérique : `english_anchor(profile)`, le titre du profil s'il est anglais, sinon son premier alias anglais (« Machine Learning Engineer », « DevOps engineer », « web developer »), occupe la dernière place, sauf si un intitulé du CV est déjà celui-là (« Data Analyst »). Les autres places restent au français. Lecture retenue : « AI Engineer » est anglais mais n'est pas l'intitulé courant du profil ; « Machine Learning Engineer » est ajouté.
+3. **« Data Engineer » → data scientist** : dans la dette du lot détection (`CLAUDE.md`), avec « Chargé de mission RSE » → chargé de mission RH.
+
+## Mesure (cas concernés, variante adaptative, cache vidé, 13 appels Adzuna)
+
+| Cas | Motif (fortes avant élargissement) | Intitulés envoyés (apport) | Offres | Fortes | Partielles | Appels Adzuna / FT | Recherche | dont score_many |
+|---|---|---|---|---|---|---|---|---|
+| AI Engineer — Lille | peu de fortes (2) | AI Engineer +14 · ingénieur IA +28 · ingénieur machine learning +4 · Machine Learning Engineer +4 | 50 | 5 | 4 | 4 / 4 | 2,6 s | 0,26 s |
+| AI Engineer — France | peu de fortes (8) | AI Engineer +60 · ingénieur IA +30 · ingénieur machine learning +51 · Machine Learning Engineer +43 | 184 | **22** | 30 | 4 / 4 | 3,1 s | 1,27 s |
+| Infirmier — Tours | non élargi (38) | Infirmier +60 | 60 | 38 | 16 | 1 / 1 | 1,4 s | 0,32 s |
+| Data Analyst — Lille | peu de fortes (5) | Data Analyst +38 · analyste de données +1 · analyste BI +1 · chargé d'études statistiques +0 | 40 | 5 | 6 | 4 / 4 | 1,7 s | 0,17 s |
+
+AI Engineer — France : une erreur 503 d'Adzuna sur un équivalent (« ingénieur IA » +30 au lieu de +60 à la recette précédente).
+
+Comparaison avec la règle de l'étape 2 (offres seulement) :
+
+| Cas | Avant : offres / fortes / appels Adzuna | Maintenant | « Toujours élargir » (étape 2) |
+|---|---|---|---|
+| AI Engineer — Lille | 46 / 4 / 4 | 50 / 5 / 4 | 46 / 4 / 4 |
+| AI Engineer — France | 60 / 8 / 1 | **184 / 22 / 4** | 184 / 17 / 4 |
+| Infirmier — Tours | 60 / 38 / 1 | 60 / 38 / 1 | 112 / 61 / 3 |
+| Data Analyst — Lille | 39 / 5 / 1 | 40 / 5 / 4 | 40 / 5 / 4 |
+
+- **AI Engineer** : la règle de pertinence élargit sur toute la France (8 fortes < 10), et « Machine Learning Engineer » apporte 43 offres : 22 correspondances fortes, contre 8 avant et 17 avec « toujours élargir » et l'ancienne liste.
+- **Infirmier** : 38 fortes ≥ 10, pas d'élargissement ; « toujours » en donnait 61. Le seuil de 10 vise le manque, pas le maximum.
+- **Data Analyst** : 5 fortes < 10 → élargi vers les deux sources, pour 1 offre de plus et aucune forte : 3 appels Adzuna de plus sans gain. Le métier a peu d'offres proches autour de Lille ; aucun équivalent n'y change rien.
+- **Durée** : 1,4 à 3,1 s, réseau compris ; la règle ajoute un `score_many` intermédiaire et un second aller-retour quand elle élargit.
+
+## Recherches possibles par mois (quota Adzuna 1 350 / mois, 45 / jour)
+
+Appels Adzuna par recherche sur les 6 cas : 4 (AI Lille), 4 (AI France), 4 (Data Analyst), 1 (infirmier) mesurés ici ; cuisinier 2 et comptable 1 repris de l'étape 2 (non re-mesurés : 95 offres pour les deux intitulés du cuisinier, dont la plupart fortes, donc ≥ 10 ; le comptable n'a pas d'équivalent).
+
+| Variante | Appels Adzuna par recherche | Recherches par jour | Recherches par mois |
+|---|---|---|---|
+| Adaptative, offres seulement (étape 2) | 1,67 | ≈ 27 | ≈ 810 |
+| **Adaptative, offres ou pertinence (actuelle)** | **2,67** | **≈ 17** | **≈ 506** |
+| Toujours élargir | 3,17 | ≈ 14 | ≈ 426 |
+| Au pire (4 appels à chaque recherche) | 4 | ≈ 11 | ≈ 337 |
+
+Le cache d'une heure rend gratuites les recherches répétées.

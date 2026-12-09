@@ -16,6 +16,7 @@ dépasser, et le compteur de production n'est pas touché. Jooble exclue.
 
 Usage :
     .venv/bin/python benchmarks/recette_query_expansion.py --quota-file /chemin/quota.json
+    … --cases ai-lille ai-france --modes adaptive --adzuna-budget 30
 """
 
 from __future__ import annotations
@@ -60,15 +61,15 @@ from src.services.title_expansion import build_title_plan  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures"
 SAMPLES = FIXTURES / "sample_cvs"
-# (label, CV, intitulé saisi ou None = celui du CV, toute la France ?)
-CASES = [
-    ("AI Engineer — Lille", FIXTURES / "synth_ai_engineer_genai.pdf", None, False),
-    ("AI Engineer — France", FIXTURES / "synth_ai_engineer_genai.pdf", None, True),
-    ("Data Analyst — Lille", SAMPLES / "synth_fr_data_analyst.pdf", None, False),
-    ("Cuisinier — Caen", SAMPLES / "synth_fr_cuisinier.pdf", None, False),
-    ("Infirmier — Tours", SAMPLES / "synth_fr_infirmier.pdf", "Infirmier", False),
-    ("Comptable — Nantes", SAMPLES / "synth_fr_comptable.pdf", "Comptable", False),
-]
+# clé → (label, CV, intitulé saisi ou None = celui du CV, toute la France ?)
+CASES = {
+    "ai-lille": ("AI Engineer — Lille", FIXTURES / "synth_ai_engineer_genai.pdf", None, False),
+    "ai-france": ("AI Engineer — France", FIXTURES / "synth_ai_engineer_genai.pdf", None, True),
+    "data-analyst": ("Data Analyst — Lille", SAMPLES / "synth_fr_data_analyst.pdf", None, False),
+    "cuisinier": ("Cuisinier — Caen", SAMPLES / "synth_fr_cuisinier.pdf", None, False),
+    "infirmier": ("Infirmier — Tours", SAMPLES / "synth_fr_infirmier.pdf", "Infirmier", False),
+    "comptable": ("Comptable — Nantes", SAMPLES / "synth_fr_comptable.pdf", "Comptable", False),
+}
 _SCORE_MANY_RE = re.compile(r"score_many: (\d+) offers .* in (\d+) ms")
 
 
@@ -90,6 +91,10 @@ def main() -> int:
     ap.add_argument("--quota-file", type=Path, required=True, help="compteur Adzuna dédié à la recette")
     ap.add_argument("--adzuna-budget", type=int, default=60)
     ap.add_argument("--threads", type=int, default=2)
+    ap.add_argument("--cases", nargs="+", choices=list(CASES), default=list(CASES))
+    ap.add_argument("--modes", nargs="+", choices=[EXPANSION_ADAPTIVE, EXPANSION_ALWAYS],
+                    default=[EXPANSION_ADAPTIVE, EXPANSION_ALWAYS])
+    ap.add_argument("--repeat", action="store_true", help="recherche répétée (cache) sur le 1er cas")
     args = ap.parse_args()
 
     torch.set_num_threads(args.threads)
@@ -110,10 +115,10 @@ def main() -> int:
           f"{MATCH_SCORE_MIN}/{MATCH_SCORE_GOOD} · torch threads={args.threads}")
 
     cvs: dict[Path, object] = {}
-    print("cas | variante | intitulés envoyés (apport) | offres | fortes | partielles | appels adzuna/ft"
-          " | erreurs | recherche ms | dont score_many ms")
+    print("cas | variante | motif (fortes avant) | intitulés envoyés (apport) | offres | fortes | partielles"
+          " | appels adzuna/ft | erreurs | recherche ms | dont score_many ms")
     first_case = None
-    for label, path, typed, france in CASES:
+    for label, path, typed, france in (CASES[k] for k in args.cases):
         if path not in cvs:
             cvs[path] = nlp.parse_normalized(transformer.transform(str(path)))
         cv = cvs[path]
@@ -126,7 +131,7 @@ def main() -> int:
         if first_case is None:
             first_case = (label, cv, plan, cv_emb)
         print(f"# {label} : plan {plan.primary} + {plan.equivalents}")
-        for mode in (EXPANSION_ADAPTIVE, EXPANSION_ALWAYS):
+        for mode in args.modes:
             orchestrator.cache.clear()
             t0 = time.perf_counter()
             result = find_matching_jobs(
@@ -139,21 +144,23 @@ def main() -> int:
             sent = ", ".join(f"{t} +{n}" for t, n in result.title_counts if n is not None)
             calls = result.provider_calls
             errors = ",".join(f"{p}×{n}" for p, n in result.error_calls.items()) or "0"
+            why = f"{result.expansion_reason or 'non élargi'} ({result.strong_before_expansion})"
             print(
-                f"{label} | {mode:8} | {sent} | {n_offers} | {sum(s >= MATCH_SCORE_GOOD for s in scores)} | "
+                f"{label} | {mode:8} | {why} | {sent} | {n_offers} | {sum(s >= MATCH_SCORE_GOOD for s in scores)} | "
                 f"{sum(MATCH_SCORE_MIN <= s < MATCH_SCORE_GOOD for s in scores)} | "
                 f"{calls.get('adzuna', 0)}/{calls.get('france_travail', 0)} | {errors} | "
                 f"{total_ms:.0f} | {timer.last_ms:.0f}"
                 + (f" | quota atteint : {result.quota_skipped}" if result.quota_skipped else "")
             )
 
-    # Recherche répétée dans l'heure : réponses du cache, aucun appel.
-    label, cv, plan, cv_emb = first_case
-    find_matching_jobs(cv, orchestrator, scorer, cv_embedding=cv_emb, title_plan=plan,
-                       expansion_mode=EXPANSION_ADAPTIVE, active_providers=providers)
-    result = find_matching_jobs(cv, orchestrator, scorer, cv_embedding=cv_emb, title_plan=plan,
-                                expansion_mode=EXPANSION_ADAPTIVE, active_providers=providers)
-    print(f"# {label} répétée : appels {result.provider_calls or 0}, réponses du cache {result.cached_calls}")
+    if args.repeat:
+        # Recherche répétée dans l'heure : réponses du cache, aucun appel.
+        label, cv, plan, cv_emb = first_case
+        find_matching_jobs(cv, orchestrator, scorer, cv_embedding=cv_emb, title_plan=plan,
+                           expansion_mode=EXPANSION_ADAPTIVE, active_providers=providers)
+        result = find_matching_jobs(cv, orchestrator, scorer, cv_embedding=cv_emb, title_plan=plan,
+                                    expansion_mode=EXPANSION_ADAPTIVE, active_providers=providers)
+        print(f"# {label} répétée : appels {result.provider_calls or 0}, réponses du cache {result.cached_calls}")
     day_left, _ = quota.remaining()
     print(f"Adzuna : {args.adzuna_budget - day_left} appels consommés par la recette (plafond {args.adzuna_budget})")
     return 0

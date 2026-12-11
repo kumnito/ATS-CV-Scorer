@@ -127,14 +127,14 @@ def test_minimal_report_is_quality_report(minimal_report):
 
 def test_ats_readability_layout_single_col(full_report):
     assert full_report.ats_readability.layout == "single_column"
-    assert full_report.ats_readability.layout_label == "✅ Optimal"
+    assert full_report.ats_readability.layout_label == "Optimal"
 
 
 def test_ats_readability_layout_label_two_columns(scorer):
     cv = _make_full_cv()
     cv = cv.model_copy(update={"layout_detected": "two_columns"})
     report = scorer.score(cv)
-    assert report.ats_readability.layout_label == "⚠️ Risque parseur"
+    assert report.ats_readability.layout_label == "Risque parseur"
 
 
 def test_ats_readability_sections_found_include_experience_and_skills(full_report):

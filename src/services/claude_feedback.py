@@ -48,6 +48,7 @@ from src.core.schemas import (
     VerifiedPriorityAdvice,
 )
 from src.core import pii
+from src.core.emoji import strip_emoji
 from src.core.text_norm import WORD_RE, fold
 from src.services.cv_evidence import (
     ORIGIN_RANK,
@@ -794,8 +795,14 @@ def _length_note(n: int) -> str:
     )
 
 
+# Section titles of the feedback: sentence case, no emoji (the capitals come
+# from the CSS of the interface: title system, CLAUDE.md).
+SECTION_TITLES = ("1. Points forts", "2. Points à améliorer", "3. Conseil prioritaire")
+OUT_OF_CV_TITLE = "À acquérir (hors CV)"
+
+
 def render_markdown(report: VerifiedFeedbackReport, evidence: CVEvidence) -> str:
-    md = ["### ✅ 1. POINTS FORTS", ""]
+    md = [f"### {SECTION_TITLES[0]}", ""]
     if report.points_forts:
         for s in report.points_forts:
             origin = _strength_origin(s.lignes, evidence)
@@ -803,7 +810,7 @@ def render_markdown(report: VerifiedFeedbackReport, evidence: CVEvidence) -> str
     else:
         md.append("_Aucun point fort vérifiable._")
 
-    md += ["", "### ⚠️ 2. POINTS À AMÉLIORER", ""]
+    md += ["", f"### {SECTION_TITLES[1]}", ""]
     in_cv = [it for it in report.points_a_ameliorer if it.type != "hors_cv"]
     out_cv = [it for it in report.points_a_ameliorer if it.type == "hors_cv"]
     for it in in_cv:
@@ -813,7 +820,7 @@ def render_markdown(report: VerifiedFeedbackReport, evidence: CVEvidence) -> str
         if it.type == "reformulation" and it.reformulation:
             md += _rewrite_md(it.reformulation, "  ")
     if out_cv:
-        md += ["", "**🎯 À acquérir (hors CV)**", ""]
+        md += ["", f"#### {OUT_OF_CV_TITLE}", ""]
         for it in out_cv:
             # The finding is the system's facts, never Claude's text.
             parts = [p for p in (_facts_md(it.faits), it.action) if p]
@@ -829,7 +836,7 @@ def render_markdown(report: VerifiedFeedbackReport, evidence: CVEvidence) -> str
         else:
             md.append("_Rien d'autre à signaler : voir le conseil prioritaire._")
 
-    md += ["", "### 📌 3. CONSEIL PRIORITAIRE", ""]
+    md += ["", f"### {SECTION_TITLES[2]}", ""]
     if report.conseil_prioritaire:
         c = report.conseil_prioritaire
         if c.constat:
@@ -852,7 +859,8 @@ def render_markdown(report: VerifiedFeedbackReport, evidence: CVEvidence) -> str
         footer.append(_length_note(trimmed))
     if footer:
         md += ["", "---"] + footer
-    return "\n".join(md)
+    # No emoji in the interface: Claude's texts may hold some.
+    return strip_emoji("\n".join(md))
 
 
 # ── Service ──────────────────────────────────────────────────────────────────

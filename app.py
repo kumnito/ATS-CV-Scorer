@@ -48,7 +48,7 @@ from src.services.title_expansion import (
 )
 from src.core.sector_registry import ALL_PROFILES, PROFILE_BY_SECTOR, SECTOR_DISPLAY_NAMES
 from src.ui.match_badge import match_score_html
-from src.ui.neon_theme import build_css, build_theme, header_html, score_ring_html, step_label
+from src.ui.neon_theme import build_css, build_theme, head_html, header_html, score_ring_html, step_label
 from src.ui.self_hosted import app_kwargs as self_hosted_app_kwargs
 from src.ui.pipeline_diagram import BRIDGE_JS, get_pipeline_html, get_stage_signal
 from src.ui.privacy_notice import (
@@ -68,6 +68,8 @@ from src.ui.cv_overview import (
     score_level,
     years_label,
 )
+from src.ui.icons import icon
+from src.ui.job_card import contract_label, salary_label
 from src.ui.search_summary import search_summary_html
 from src.ui.safe_handler import UNEXPECTED_ERROR_MD, safe_handler
 from src.ui.upload_cleanup import delete_uploaded_file, transform_then_delete
@@ -146,9 +148,9 @@ MAX_VISION_CALLS_PER_SESSION = 3
 MAX_FEEDBACK_CALLS_PER_SESSION = 5
 
 _DEMO_LIMIT_MD = (
-    "⚠️ **Limite de la démo atteinte.** Pour un usage illimité, clonez le projet "
+    "**Limite de la démo atteinte.** Pour un usage illimité, clonez le projet "
     "et ajoutez votre propre clé API.\n\n"
-    "[📦 Voir le projet sur GitHub](https://github.com/kumnito/ATS-CV-Scorer)"
+    "[Voir le projet sur GitHub](https://github.com/kumnito/ATS-CV-Scorer)"
 )
 
 # ── Thème « Grille néon » (src/ui/neon_theme.py, neon_theme.css) ─────────────
@@ -191,11 +193,11 @@ def _format_sector_detection_html(
 
     # Cyan: reliable or set by the user; orange: to check.
     if is_forced:
-        badge = '<span class="chip">✏️ Corrigé</span>'
+        badge = '<span class="chip">Corrigé</span>'
     elif ai_badge:
         badge = '<span class="chip">Critères IA</span>'
     elif is_generic:
-        badge = '<span class="chip chip-orange">⚠️ Non identifié</span>'
+        badge = '<span class="chip chip-orange">Non identifié</span>'
     else:
         if sector_result.confidence >= 0.7:
             tone, label = "chip", "Fiable"
@@ -253,11 +255,11 @@ def _format_criteria_html(criteria_results: list) -> str:
         # State markers: met (cyan), required and missing (orange),
         # recommended and missing (light orange).
         if r.score == 100:
-            icon, tone = "✓", "ok"
+            mark, tone = "✓", "ok"
         elif r.required:
-            icon, tone = "✕", "ko"
+            mark, tone = "✕", "ko"
         else:
-            icon, tone = "!", "warn"
+            mark, tone = "!", "warn"
         ev_html = (
             f'<div class="criterion-evidence">{" · ".join(r.evidence)}</div>'
             if r.evidence
@@ -265,7 +267,7 @@ def _format_criteria_html(criteria_results: list) -> str:
         )
         return (
             '<div class="criterion-row">'
-            f'<span class="criterion-icon {tone}">{icon}</span>'
+            f'<span class="criterion-icon {tone}">{mark}</span>'
             '<div class="criterion-body">'
             f'<div class="criterion-label">{r.label}</div>'
             f"{ev_html}"
@@ -379,18 +381,18 @@ def _metric_card(label: str, value: str, sub: str, alert: bool = False, value_cl
 def _source_card_html(provider_name: str, status: tuple[bool, float] | None) -> str:
     label, sub = _PROVIDER_LABELS[provider_name]
     if status is None:
-        icon, tone, text = "…", "status-warn", "Vérification"
+        mark, tone, text = "…", "status-warn", "Vérification"
     else:
         available, latency_ms = status
         if available:
             # Adzuna is not called to check (each call counts against its quota).
             text = f"Disponible · {latency_ms:.0f} ms" if latency_ms else "Disponible"
-            icon, tone = "✓", "status-ok"
+            mark, tone = "✓", "status-ok"
         elif provider_name == "adzuna" and _adzuna_quota_reached():
-            icon, tone, text = "⏸", "status-warn", "Quota du jour atteint"
+            mark, tone, text = "", "status-warn", "Quota du jour atteint"
         else:
-            icon, tone, text = "✕", "status-warn", "Indisponible"
-    return _metric_card(label, f"{icon} {text}", sub, value_class=tone)
+            mark, tone, text = "✕", "status-warn", "Indisponible"
+    return _metric_card(label, f"{mark} {text}".strip(), sub, value_class=tone)
 
 
 def _format_sources_html(status_map: dict[str, tuple[bool, float]] | None) -> str:
@@ -447,12 +449,10 @@ def _format_quality_report(cv: NormalizedCV, report: CVQualityReport) -> str:
         lines.append("")
 
     if report.recommendations:
-        _impact_emoji = {"Fort": "🔴", "Moyen": "🟠", "Faible": "🟡"}
         recs_sorted = sorted(report.recommendations, key=lambda r: r.priority)
         lines.append("## Actions prioritaires")
         for i, rec in enumerate(recs_sorted, 1):
-            emoji = _impact_emoji.get(rec.impact, "⚪")
-            lines.append(f"{i}. {emoji} **{rec.action}** — {rec.why}")
+            lines.append(f"{i}. **{rec.action}** — {rec.why}")
         lines.append("")
 
     return "\n".join(lines)
@@ -475,7 +475,7 @@ def _format_metrics_html(
     reading_html = (
         f'<div class="reading-status ok">✓ {read_text}</div>'
         if read_ok
-        else f'<div class="reading-status warn">⚠️ {read_text}</div>'
+        else f'<div class="reading-status warn">! {read_text}</div>'
     )
 
     cards = []
@@ -559,7 +559,7 @@ def _format_timeline(cv: NormalizedCV, report: CVQualityReport) -> str:
     for e in cv.experience:
         label_parts = [p for p in [e.title, e.company] if p]
         title = " @ ".join(label_parts) if label_parts else "Poste non détecté"
-        badge = years_label(e.years) if e.years else ""
+        badge = years_label(e.years, e.duration_months) if (e.years or e.duration_months) else ""
         period = e.period or (
             f"{e.date_start or '?'} – {'présent' if e.is_current else (e.date_end or '?')}"
         )
@@ -569,7 +569,7 @@ def _format_timeline(cv: NormalizedCV, report: CVQualityReport) -> str:
 
     for e in cv.education:
         title = " — ".join(p for p in [e.degree, e.school] if p) or "Formation (intitulé non lu)"
-        badge = years_label(e.duration_months / 12) if e.duration_months else ""
+        badge = years_label(None, e.duration_months) if e.duration_months else ""
         period = e.year or (
             f"{e.date_start or '?'} – {'présent' if e.is_current else (e.date_end or '?')}"
         )
@@ -582,7 +582,7 @@ def _format_timeline(cv: NormalizedCV, report: CVQualityReport) -> str:
 
     for gap in report.career_gaps:
         entries_html.append(
-            _timeline_entry_html("gap", "⚠️ Période sans activité détectée", gap)
+            _timeline_entry_html("gap", "Période sans activité détectée", gap)
         )
 
     return "\n".join(header_lines) + '\n\n<div class="timeline">' + "".join(entries_html) + "</div>"
@@ -597,7 +597,7 @@ def _format_profile_summary(parsed_cv, normalized_cv: NormalizedCV) -> str:
     header = " · ".join(p for p in [name, title] if p) or "Profil détecté"
     meta = []
     if location:
-        meta.append(f"📍 {location}")
+        meta.append(f"{icon('pin')} {location}")
 
     lines = [f"## {header}"]
     if meta:
@@ -614,7 +614,7 @@ def _format_cv_context_strip(parsed_cv, report: CVQualityReport) -> str:
     if parsed_cv.job_title:
         parts.append(f"**{parsed_cv.job_title}**")
     if parsed_cv.location:
-        parts.append(f"📍 {parsed_cv.location}")
+        parts.append(f"{icon('pin')} {parsed_cv.location}")
     return "✓ CV analysé" + (" : " + " · ".join(parts) if parts else "")
 
 
@@ -751,10 +751,10 @@ def on_cv_upload(cv_file, vision_calls, consent):
 
     if not normalized_cv.raw_text:
         yield (
-            "❌ Impossible d'extraire le texte du PDF.",
+            "Impossible d'extraire le texte du PDF.",
             "", "",
             None, None, None,
-            "❌ Échec de l'extraction PDF — vérifiez que le fichier n'est pas protégé.",
+            "Échec de l'extraction PDF — vérifiez que le fichier n'est pas protégé.",
             gr.update(interactive=False),
             _TITLES_RESET,
             vision_calls, None, "", "",
@@ -967,19 +967,18 @@ def _format_job_card(rank: int, match) -> str:
     job, result = match.job, match.scoring_result
     score = result.overall_score
 
+    salary = salary_label(job.salary_min, job.salary_max)
     meta = [
         part
         for part in (
             f"<strong>{job.company}</strong>" if job.company else None,
-            f"📍 {job.location}" if job.location else None,
-            job.contract_type,
+            f"{icon('pin')} {job.location}" if job.location else None,
+            contract_label(job.contract_type),
+            contract_label(job.contract_time),
+            f"{icon('salary')} {salary}" if salary else None,
         )
         if part
     ]
-    if job.salary_min or job.salary_max:
-        lo = f"{int(job.salary_min):,}".replace(",", " ") if job.salary_min else "?"
-        hi = f"{int(job.salary_max):,}".replace(",", " ") if job.salary_max else "?"
-        meta.append(f"💰 {lo} – {hi} €/an")
 
     return (
         '<div class="job-card">'
@@ -1062,7 +1061,7 @@ def _quota_note(result) -> str:
     if "adzuna" not in result.quota_skipped:
         return ""
     return (
-        "⏸️ Adzuna a atteint sa limite de recherches pour aujourd'hui : "
+        "Adzuna a atteint sa limite de recherches pour aujourd'hui : "
         "les offres viennent des autres sources."
     )
 
@@ -1137,7 +1136,7 @@ def on_search(parsed_cv, region, titles, cv_embedding, active_providers, consent
     if not matches:
         notes.insert(0, (
             "## Aucune offre trouvée pour le moment\n"
-            f"Recherche : {', '.join(plan.all)} · 📍 {location}. "
+            f"Recherche : {', '.join(plan.all)} · {icon('pin')} {location}. "
             "Ajoutez un intitulé, choisissez une région, ou réessayez plus tard."
         ))
     status = "\n\n".join(notes)
@@ -1158,7 +1157,7 @@ def on_search(parsed_cv, region, titles, cv_embedding, active_providers, consent
 # ── Handler 3 : feedback Claude par offre (à la demande) ─────────────────────
 
 _ANALYZE_LOADING_MD = (
-    "⏳ **Analyse en cours…** Claude examine cette offre au regard de votre "
+    "**Analyse en cours…** Claude examine cette offre au regard de votre "
     "profil — merci de patienter quelques secondes."
 )
 # Messages d'étape du feedback vérifié (lot 4c) : une régénération ajoute
@@ -1166,11 +1165,11 @@ _ANALYZE_LOADING_MD = (
 _ANALYZE_STAGE_MD = {
     "drafting": _ANALYZE_LOADING_MD,
     "verifying": (
-        "🔍 **Vérification des suggestions…** Chaque reformulation est confrontée "
+        "**Vérification des suggestions…** Chaque reformulation est confrontée "
         "au texte de votre CV, ligne par ligne."
     ),
     "regenerating": (
-        "🔍 **Vérification des suggestions…** Certaines reprenaient des éléments "
+        "**Vérification des suggestions…** Certaines reprenaient des éléments "
         "absents de votre CV : Claude les corrige — encore quelques secondes."
     ),
 }
@@ -1217,17 +1216,17 @@ def _make_analyze_handler(index: int):
             feedback_calls += 1
         except ValueError:
             feedback = (
-                "⚠️ Configurez `ANTHROPIC_API_KEY` dans le fichier `.env` pour générer "
+                "Configurez `ANTHROPIC_API_KEY` dans le fichier `.env` pour générer "
                 "un feedback personnalisé pour cette offre."
             )
         except ClaudeBudgetExceeded:
-            feedback = "⚠️ Service IA temporairement indisponible — réessayez plus tard."
+            feedback = "Service IA temporairement indisponible — réessayez plus tard."
         except ClaudeServiceError as exc:
-            feedback = f"⚠️ {exc}"
+            feedback = str(exc)
         except Exception as exc:
             logger.warning("analyze_one | erreur inattendue lors du feedback Claude : %s",
                            type(exc).__name__)
-            feedback = "⚠️ Feedback Claude indisponible pour le moment — réessayez plus tard."
+            feedback = "Feedback Claude indisponible pour le moment — réessayez plus tard."
         yield gr.update(value=feedback, visible=True), feedback_calls
 
     return _analyze_one
@@ -1240,7 +1239,7 @@ with gr.Blocks(
     analytics_enabled=False,  # with GRADIO_ANALYTICS_ENABLED above: no telemetry
     theme=THEME,
     css=CUSTOM_CSS,
-    head=f"<script>{BRIDGE_JS}</script>",
+    head=head_html(BRIDGE_JS),  # persistent scripts: never gr.Blocks(js=...)
     # Safety net for uploads that never reach on_cv_upload (which deletes the
     # PDF right after extraction): every hour, delete cached files older than
     # one hour, so no file stays more than two hours.
@@ -1266,7 +1265,7 @@ with gr.Blocks(
     with gr.Tabs():
 
         # ── Onglet 1 : Analyse du CV ──────────────────────────────────────────
-        with gr.Tab("📋 Analyse du CV"):
+        with gr.Tab("Analyse du CV"):
             # Step 1, one action: read what happens to the data, accept, drop the PDF.
             with gr.Row(equal_height=False, elem_id="upload-row"):
                 with gr.Column(scale=7, min_width=320, elem_classes=["neon-panel", "panel-main"]):
@@ -1274,7 +1273,7 @@ with gr.Blocks(
                     consent_checkbox = gr.Checkbox(
                         label=CONSENT_LABEL, value=False, container=False, elem_id="consent-box",
                     )
-                    upload_hint_md = gr.Markdown(f"🔒 {UPLOAD_LOCKED_MD}", elem_classes=["upload-hint"])
+                    upload_hint_md = gr.Markdown(f"{icon('lock', tone='inherit')} {UPLOAD_LOCKED_MD}", elem_classes=["upload-hint"])
                     cv_input = gr.File(
                         label=_CV_INPUT_LABEL,
                         file_types=[".pdf"],
@@ -1312,6 +1311,7 @@ with gr.Blocks(
                         sector_override_dropdown = gr.Dropdown(
                             choices=_SECTOR_DROPDOWN_CHOICES,
                             label="Corriger le secteur / métier",
+                            elem_id="sector-override",  # placeholder: neon_theme.PLACEHOLDER_JS
                             info="Si le métier détecté ne correspond pas à votre CV.",
                             value=None,
                             interactive=True,
@@ -1324,7 +1324,7 @@ with gr.Blocks(
                         timeline_md = gr.Markdown(elem_classes=["neon-card"])
 
         # ── Onglet 2 : Recherche d'offres ─────────────────────────────────────
-        with gr.Tab("🔍 Recherche d'offres"):
+        with gr.Tab("Recherche d'offres"):
             with gr.Column(elem_classes=["neon-panel", "panel-main"]):
                 gr.HTML(step_label(3, "Rechercher"), elem_classes=["step-block"])
                 gr.Markdown("Trouvez les offres proches de votre CV, classées de la plus à la moins proche.")
@@ -1342,12 +1342,12 @@ with gr.Blocks(
                             elem_classes=["title-chips"],
                         )
                         title_hint_md = gr.Markdown(
-                            f"✏️ {_NO_TITLE_MD} Tapez-le puis appuyez sur Entrée.",
+                            f"{_NO_TITLE_MD} Tapez-le puis appuyez sur Entrée.",
                             elem_classes=["upload-hint"],
                             visible=False,  # on_titles_change
                         )
                         suggest_titles_btn = gr.Button(
-                            "✨ Proposer des intitulés équivalents",
+                            "Proposer des intitulés équivalents",
                             size="sm",
                             elem_classes=["analyze-outline"],
                             visible=False,  # on_titles_change
@@ -1360,7 +1360,7 @@ with gr.Blocks(
                             value=None,
                         )
                         search_btn = gr.Button(
-                            "🔍 Rechercher des offres",
+                            "Rechercher des offres",
                             variant="primary",
                             interactive=False,
                             elem_classes=["primary-cta"],
@@ -1396,6 +1396,7 @@ with gr.Blocks(
                 )
                 salary_filter_checkbox = gr.Checkbox(
                     label="Salaire connu uniquement", value=False, scale=1, visible=False,
+                    elem_classes=["salary-filter"],
                 )
 
             job_slots = []
@@ -1405,7 +1406,7 @@ with gr.Blocks(
                     with gr.Row(equal_height=False, elem_classes=["job-slot-row"]):
                         job_md = gr.Markdown(elem_classes=["job-slot-card"])
                         slot_analyze_btn = gr.Button(
-                            "🔎 Analyser cette offre",
+                            "Analyser cette offre",
                             size="sm",
                             visible=False,
                             scale=0,

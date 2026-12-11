@@ -5,6 +5,7 @@ import re
 from datetime import date
 from typing import TYPE_CHECKING, Optional
 
+from src.core.durations import duration_label
 from src.core.lexicons import ACTION_VERBS_EN, ACTION_VERBS_FR, METRIC_PATTERNS, SKILL_CATEGORIES
 from src.core.schemas import (
     ATSReadability,
@@ -118,7 +119,7 @@ def _compute_ats_readability(
     missing: list[str],
 ) -> ATSReadability:
     layout = cv.layout_detected
-    layout_label = "✅ Optimal" if layout == "single_column" else "⚠️ Risque parseur"
+    layout_label = "Optimal" if layout == "single_column" else "Risque parseur"
     return ATSReadability(
         layout=layout,
         layout_label=layout_label,
@@ -142,9 +143,7 @@ def _has_sufficient_dates(cv: NormalizedCV) -> bool:
 
 
 def _years(years: float) -> str:
-    """« 1 an », « 3 ans », « moins d'un an » (same wording as the UI)."""
-    n = round(years)
-    return "moins d'un an" if n < 1 else f"{n} an{'s' if n > 1 else ''}"
+    return duration_label(years=years)
 
 
 def _compute_profile_strength(

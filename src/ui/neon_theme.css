@@ -44,7 +44,34 @@ html, body { background: #05070D !important; color-scheme: dark; }
 }
 .gradio-container a { color: var(--neon-cyan); }
 .gradio-container a:hover { color: var(--neon-cyan-hover); }
-footer { color: var(--neon-text-2) !important; }
+/* Pied de page de Gradio : mention gardée, en gris secondaire et en petit */
+footer, footer a, footer button { color: var(--neon-text-2) !important; font-size: 12px !important; }
+footer a:hover, footer button:hover { color: var(--neon-cyan) !important; }
+footer img { height: 12px !important; opacity: 0.7; }
+
+/* Icônes au trait (src/ui/icons.py) : 14 px, alignées sur le texte */
+.ico { display: inline-block; width: 14px; height: 14px; vertical-align: -2px; flex: none; }
+.ico-cyan { color: var(--neon-cyan); }
+.ico-inherit { color: inherit; }
+
+/* Listes : retrait suspendu (le texte qui passe à la ligne s'aligne sur le
+   texte, pas sous la puce) ; Gradio les met en « inside » sans retrait. */
+.gradio-container .prose ul,
+.gradio-container .prose ol {
+    list-style-position: outside !important;
+    padding-left: 1.4em !important;
+    margin-left: 0 !important;
+}
+.gradio-container .prose ul { list-style-type: disc !important; }
+.gradio-container .prose ul ul,
+.gradio-container .prose ol ul,
+.gradio-container .prose ul ol {
+    list-style-type: circle !important;
+    padding-left: 1.2em !important;
+    padding-inline-start: 1.2em !important;
+    margin: 0.35em 0 !important;
+}
+.gradio-container .prose li { padding-left: 0.2em; }
 
 /* ── Animations ─────────────────────────────────────────────────────────── */
 @keyframes neon-grid { from { transform: translateY(0); } to { transform: translateY(64px); } }
@@ -250,7 +277,7 @@ footer { color: var(--neon-text-2) !important; }
 #privacy-notice ul { list-style: none !important; padding: 0 !important; margin: 0 !important; }
 #privacy-notice li { font-size: 14px !important; line-height: 1.55 !important; margin: 0 0 12px !important; padding: 0 !important; }
 #privacy-notice li::marker { content: none; }
-.privacy-details .label-wrap span { color: var(--neon-cyan) !important; font-weight: 600 !important; font-size: 14px !important; }
+.privacy-details .label-wrap > span:first-child { color: var(--neon-cyan) !important; font-weight: 600 !important; font-size: 14px !important; }
 .privacy-details { padding: 0 !important; }
 .privacy-details .prose { font-size: 13px !important; color: var(--neon-text-4) !important; }
 
@@ -352,10 +379,26 @@ footer { color: var(--neon-text-2) !important; }
 /* ── Schéma du traitement (accordéon) ────────────────────────────────────── */
 #pipeline-accordion { background: var(--neon-panel) !important; border: 1px solid var(--neon-border-soft) !important; }
 
-/* ── Accordéons ──────────────────────────────────────────────────────────── */
-.gradio-container .label-wrap { color: var(--neon-cyan) !important; }
-.gradio-container .label-wrap span { font-weight: 600; }
-.gradio-container .label-wrap .icon { color: var(--neon-cyan) !important; }
+/* ── Accordéons ──────────────────────────────────────────────────────────
+   Chevron dessiné en CSS à la place du « ▼ » de Gradio (qu'il fait pivoter
+   en « ◄ ») : vers la droite fermé, vers le bas ouvert.
+   Sans .gradio-container : la copie préfixée de Gradio, plus spécifique,
+   l'emporte sur les règles des accordéons (.privacy-details…). */
+.label-wrap { color: var(--neon-cyan) !important; gap: 14px; align-items: center !important; }
+.label-wrap > span:first-child { flex: 1 1 auto; min-width: 0; font-weight: 600; text-align: left; }
+.label-wrap .icon {
+    flex: none;
+    width: 8px !important;
+    height: 8px !important;
+    margin: 0 6px 0 0;
+    font-size: 0 !important;
+    color: transparent !important;
+    border-right: 2px solid var(--neon-cyan);
+    border-bottom: 2px solid var(--neon-cyan);
+    transform: rotate(-45deg) !important;
+    transition: transform 0.2s ease;
+}
+.label-wrap.open .icon { transform: translateY(-2px) rotate(45deg) !important; }
 
 /* ── Boutons ─────────────────────────────────────────────────────────────── */
 .primary-cta {
@@ -671,6 +714,16 @@ ul.options li.item.selected, ul.options li.item:hover, ul.options li.item.active
 .title-pill.skipped { background: transparent; color: var(--neon-text-2); border-style: dashed; cursor: help; }
 .summary-meta { font-size: 12px; color: var(--neon-text-2); }
 
+/* Filtres : la case « Salaire connu uniquement » centrée sur le champ du menu
+   (les deux blocs gardent la même hauteur : le contenu de la case descend en
+   bas de son bloc ; aligner le .form interne de Gradio découvrirait son fond). */
+.block.salary-filter {
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: flex-end !important;
+    padding-bottom: 22px !important;
+}
+
 /* Cartes d'offres */
 .job-slot {
     background: var(--neon-panel) !important;
@@ -701,20 +754,36 @@ ul.options li.item.selected, ul.options li.item:hover, ul.options li.item.active
     text-transform: uppercase;
     text-align: center;
 }
+.match-badge { cursor: help; white-space: nowrap; }
 .match-badge.strong { box-shadow: 0 0 12px rgba(61, 242, 255, 0.35); }
+.match-badge.weak { color: var(--neon-text-2); background: transparent; border: 1px dashed rgba(143, 179, 194, 0.5); }
+.job-meta .ico { margin-right: 2px; }
 
 /* Feedback Claude */
 .job-slot-feedback {
     padding: 0 1.25rem 1.1rem !important;
     border-top: 1px solid var(--neon-border-soft) !important;
 }
+/* Titres du feedback : un seul style (Orbitron, capitales, cyan) ; la
+   section 2 (« Points à améliorer », 2ᵉ h3 de render_markdown) en orange, et
+   son sous-titre « À acquérir (hors CV) » (h4) dans la même famille, un cran
+   plus petit. */
+.job-slot-feedback .prose h2,
 .job-slot-feedback .prose h3,
-.job-slot-feedback .prose h2 {
+.job-slot-feedback .prose h4 {
+    font-family: var(--neon-display) !important;
     font-size: 12px !important;
+    font-weight: 700 !important;
     letter-spacing: 0.18em !important;
+    text-transform: uppercase !important;
     color: var(--neon-cyan) !important;
     margin: 1.1rem 0 0.5rem !important;
+    padding: 0 !important;
+    border: none !important;
 }
+.job-slot-feedback .prose h3:nth-of-type(2),
+.job-slot-feedback .prose h4 { color: var(--neon-orange-text) !important; }
+.job-slot-feedback .prose h4 { font-size: 11px !important; letter-spacing: 0.16em !important; margin-top: 0.9rem !important; }
 .job-slot-feedback .prose { font-size: 14px; color: var(--neon-text); }
 .job-slot-feedback .prose em { color: var(--neon-text-3); }
 .job-slot-feedback .prose hr { border-color: var(--neon-border-soft); }
@@ -743,7 +812,15 @@ ul.options li.item.selected, ul.options li.item:hover, ul.options li.item.active
     .criterion-pts { min-width: 44px; }
     .score-card { flex-basis: 100%; gap: 16px; padding: 18px; }
     .metric-card { flex-basis: 100%; }
-    #filters-row { flex-direction: column !important; }
+    #filters-row, #filters-row .form { flex-direction: column !important; align-items: stretch !important; }
+    .block.salary-filter { padding-bottom: 12px !important; }
+    .job-slot-feedback { padding: 0 0.75rem 1rem !important; }
+    .prose ul,
+    .prose ol { padding-left: 1.1em !important; }
+    .prose ul ul,
+    .prose ol ul,
+    .prose ul ol { padding-left: 0.9em !important; padding-inline-start: 0.9em !important; }
+    .label-wrap { gap: 10px; }
     .job-slot-row { flex-direction: column !important; flex-wrap: wrap !important; align-items: stretch !important; }
     .job-slot-action { width: 100% !important; }
     .job-card { flex-direction: column; gap: 0.5rem; }

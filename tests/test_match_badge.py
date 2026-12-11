@@ -31,19 +31,22 @@ def test_thresholds_come_from_the_single_source():
     assert PARTIAL.label == "Correspondance partielle"
 
 
-def test_score_html_shows_label_small_score_and_tooltip_without_100():
+def test_card_shows_the_badge_and_keeps_the_raw_score_in_its_tooltip_only():
     html = match_score_html(36.6)
     assert "Correspondance forte" in html
-    assert ">37</span>" in html
+    # Not displayed: only in the title attribute of the badge.
+    assert ">37<" not in html
+    assert 'title="Score 37. ' in html
     assert "/100" not in html
     assert "ce n&#x27;est pas un pourcentage de chances" in html
-    assert "title=" in html
+    assert html.count("<span") == 1
 
 
-def test_score_html_below_threshold_has_score_but_no_badge():
+def test_offer_below_threshold_gets_a_neutral_weak_badge():
     html = match_score_html(20.0)
-    assert "Correspondance" not in html
-    assert ">20</span>" in html
+    assert "Correspondance faible" in html
+    assert 'class="match-badge weak"' in html
+    assert ">20<" not in html and 'title="Score 20. ' in html
 
 
 def test_tooltip_text():

@@ -196,7 +196,7 @@ def test_score_feedback_stays_text_and_adds_structured_report():
     )
     service = MagicMock()
     service.generate_result.return_value = FeedbackResult(
-        report=report, markdown="### ✅ 1. POINTS FORTS", stats=FeedbackStats()
+        report=report, markdown="### 1. Points forts", stats=FeedbackStats()
     )
 
     with (
@@ -214,7 +214,7 @@ def test_score_feedback_stays_text_and_adds_structured_report():
 
     assert response.status_code == 200
     scoring = response.json()["scoring_result"]
-    assert scoring["feedback"] == "### ✅ 1. POINTS FORTS"
+    assert scoring["feedback"] == "### 1. Points forts"
     assert scoring["feedback_report"]["points_forts"][0]["lignes"] == ["L05"]
     assert scoring["feedback_report"]["suggestions_retirees"] == 1
 

@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 _ROOT = Path(__file__).resolve().parent.parent.parent
 
 UNEXPECTED_ERROR_MD = (
-    "⚠️ Une erreur inattendue est survenue. Réessayez dans un instant ; si le "
+    "Une erreur inattendue est survenue. Réessayez dans un instant ; si le "
     "problème persiste, déposez à nouveau votre CV."
 )
 

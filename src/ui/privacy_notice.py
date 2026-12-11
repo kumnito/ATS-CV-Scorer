@@ -6,6 +6,8 @@ comportement réel du code : il doit être mis à jour avec lui (README, section
 « Confidentialité », même contenu).
 """
 
+from src.ui.icons import icon
+
 NOTICE_UPDATED = "9 décembre 2026"
 
 # Premier niveau, toujours visible au-dessus du dépôt : trois phrases courtes,
@@ -133,8 +135,8 @@ CONSENT_LABEL = (
     "sites d'offres d'emploi."
 )
 
-CONSENT_REQUIRED_MD = (
-    "🔒 Cochez la case « J'accepte ce traitement » (onglet « Analyse du CV ») "
+CONSENT_REQUIRED_MD = icon("lock", tone="inherit") + (
+    " Cochez la case « J'accepte ce traitement » (onglet « Analyse du CV ») "
     "pour utiliser ce service."
 )
 

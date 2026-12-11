@@ -14,6 +14,7 @@ Contrôles affichés à la fin (code de sortie 1 si l'un échoue) :
 - aucune requête du navigateur vers un autre domaine que l'application
   (polices auto-hébergées, RGPD), et aucune balise tierce dans la page servie ;
 - avec `prefers-reduced-motion: reduce`, aucune animation en cours ;
+- aucun emoji dans la page à chaque capture (texte et attributs) ;
 - aucun appel réel aux sources d'offres pendant un rejeu.
 
 CV déposé : la fixture synthétique tests/fixtures/synth_ai_engineer_genai.pdf
@@ -56,24 +57,26 @@ sys.path.insert(0, str(ROOT))
 
 # Rendu réel du feedback vérifié (lot 4c, recette sur la fixture synthétique).
 SAMPLE_FEEDBACK_MD = """\
-### ✅ 1. POINTS FORTS
+### 1. Points forts
 
 - Ton projet ATS CV Scorer combine recherche sémantique, LLM et API FastAPI, ce qui correspond \
 directement au cœur technique du poste. _(projet)_
 
-### ⚠️ 2. POINTS À AMÉLIORER
+### 2. Points à améliorer
 
 - La section Profil mentionne la recherche sémantique et les LLM, mais les projets sont présentés \
 après sans lien explicite avec les missions de l'offre. Placer les projets avant la formation \
 renforcerait immédiatement la lisibilité pour ce recruteur.
+  - _Mots-clés de l'offre : le mot « LLM » apparaît en projet ; le mot « FastAPI » n'apparaît qu'en \
+liste de compétences_
 
-**🎯 À acquérir (hors CV)**
+#### À acquérir (hors CV)
 
 - « évaluation » : absent du CV ; « ragas » : absent du CV ; « production » : absent du CV → \
 Réalise un projet qui mesure la qualité d'un pipeline RAG avec RAGAS (pertinence, fidélité, \
 latence) et déploie-le dans un environnement conteneurisé.
 
-### 📌 3. CONSEIL PRIORITAIRE
+### 3. Conseil prioritaire
 
 Le projet documentaire est l'élément le plus proche d'un pipeline RAG du poste, mais sa \
 description efface ce lien. Reformuler pour le mettre en avant est le gain le plus rapide.
@@ -148,9 +151,22 @@ def _wait_idle(page, timeout_s: float = 60.0) -> None:
         time.sleep(0.3)
 
 
+EMOJI_FOUND: dict[str, list[str]] = {}
+
+
+def _check_emoji(page, name: str) -> None:
+    """No emoji in the page (text and attributes, e.g. tooltips)."""
+    from src.core.emoji import find_emoji
+
+    found = find_emoji(page.evaluate("document.body.innerHTML"))
+    if found:
+        EMOJI_FOUND[name] = sorted(set(found))
+
+
 def _shot(page, name: str, full_page: bool = True) -> Path:
     path = OUT / f"{name}.png"
     page.screenshot(path=str(path), full_page=full_page, animations="allow")
+    _check_emoji(page, name)
     print(path)
     return path
 
@@ -168,20 +184,20 @@ def _full_flow(page, prefix: str) -> None:
     page.get_by_text("Corriger le secteur / métier").wait_for(timeout=90_000)
     _wait_idle(page)
     _shot(page, f"{prefix}04_cv_analyse")
-    page.get_by_role("tab", name="🔍 Recherche d'offres").click()
+    page.get_by_role("tab", name="Recherche d'offres").click()
     time.sleep(0.8)
     _shot(page, f"{prefix}05_recherche", full_page=False)
-    page.get_by_role("button", name="🔍 Rechercher des offres").click()
+    page.get_by_role("button", name="Rechercher des offres").click()
     page.locator(".search-summary").wait_for(timeout=120_000)
     _wait_idle(page)
     page.locator(".search-summary").evaluate("e => e.scrollIntoView({block: 'start'})")
     _shot(page, f"{prefix}06_resultats", full_page=False)
     _shot(page, f"{prefix}06_resultats_page")
-    page.get_by_role("button", name="🔎 Analyser cette offre").first.click()
+    page.get_by_role("button", name="Analyser cette offre").first.click()
     page.get_by_text("Vérification des suggestions").first.wait_for(timeout=30_000)
     page.locator(".job-slot").first.evaluate("e => e.scrollIntoView({block: 'start'})")
     _shot(page, f"{prefix}07_feedback_en_cours", full_page=False)
-    page.get_by_text("CONSEIL PRIORITAIRE").first.wait_for(timeout=30_000)
+    page.get_by_text("Conseil prioritaire").first.wait_for(timeout=30_000)
     _wait_idle(page)
     page.locator(".job-slot").first.evaluate("e => e.scrollIntoView({block: 'start'})")
     _shot(page, f"{prefix}08_feedback", full_page=False)
@@ -194,19 +210,19 @@ def _no_title_flow(page, prefix: str) -> None:
     page.locator(".cv-upload input[type=file]").set_input_files(str(CV_NO_TITLE))
     page.get_by_text("Corriger le secteur / métier").wait_for(timeout=90_000)
     _wait_idle(page)
-    page.get_by_role("tab", name="🔍 Recherche d'offres").click()
+    page.get_by_role("tab", name="Recherche d'offres").click()
     page.get_by_text("Ajoutez au moins un intitulé").wait_for(timeout=30_000)
     _shot(page, f"{prefix}01_sans_intitule", full_page=False)
     box = page.locator(".title-chips input")
     box.fill("Infirmier")
     box.press("Enter")
     page.keyboard.press("Escape")
-    page.get_by_role("button", name="✨ Proposer des intitulés équivalents").wait_for(timeout=10_000)
+    page.get_by_role("button", name="Proposer des intitulés équivalents").wait_for(timeout=10_000)
     _wait_idle(page)
     _shot(page, f"{prefix}02_intitule_saisi", full_page=False)
-    page.get_by_role("button", name="✨ Proposer des intitulés équivalents").click()
+    page.get_by_role("button", name="Proposer des intitulés équivalents").click()
     _wait_idle(page)
-    page.get_by_role("button", name="🔍 Rechercher des offres").click()
+    page.get_by_role("button", name="Rechercher des offres").click()
     page.locator(".search-summary").wait_for(timeout=120_000)
     _wait_idle(page)
     _shot(page, f"{prefix}03_resultats", full_page=False)
@@ -335,6 +351,9 @@ def main() -> int:
         print(f"requêtes absentes du rejeu (liste vide renvoyée) : {len(report['missing'])}")
         for key in report["missing"]:
             print(f"  - {key.split('|')[0]}")
+    print(f"captures avec un emoji : {len(EMOJI_FOUND)}")
+    for name, chars in EMOJI_FOUND.items():
+        failures.append(f"emoji dans {name} : {' '.join(chars)}")
     for failure in failures:
         print(f"ÉCHEC : {failure}")
     return 1 if failures else 0

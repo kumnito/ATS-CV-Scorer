@@ -334,7 +334,7 @@ class TestFlow:
 
     def test_generate_feedback_returns_markdown(self):
         md, _ = _run([_response(_report())], method="generate_feedback")
-        assert isinstance(md, str) and "### ✅ 1. POINTS FORTS" in md
+        assert isinstance(md, str) and "### 1. Points forts" in md
 
     def test_iter_feedback_yields_stages(self):
         with patch("src.services.claude_feedback.anthropic.Anthropic") as mock_anthropic:
@@ -362,18 +362,43 @@ class TestFlow:
 
 
 class TestRendering:
+    def test_rendered_feedback_has_no_emoji_even_when_claude_writes_some(self):
+        from src.core.emoji import find_emoji
+
+        strengths = [
+            StrengthItem(texte="🚀 Projet de scoring sémantique avec MiniLM et API FastAPI ✅", lignes=["L05", "L06"]),
+        ]
+        result, _ = _run([_response(_report(advice_constat="📌 Mets en avant la recherche sémantique.",
+                                            strengths=strengths))])
+        md = result.markdown
+        assert find_emoji(md) == []
+        assert "- Projet de scoring sémantique avec MiniLM et API FastAPI _(projet)_" in md
+        assert "Mets en avant la recherche sémantique." in md
+        # Typographic marks are kept.
+        assert "✓ _Vérifié automatiquement" in md
+
+    def test_section_titles_are_plain_and_in_sentence_case(self):
+        result, _ = _run([_response(_report())])
+        titles = [line for line in result.markdown.splitlines() if line.startswith("#")]
+        assert titles == [
+            "### 1. Points forts",
+            "### 2. Points à améliorer",
+            "#### À acquérir (hors CV)",
+            "### 3. Conseil prioritaire",
+        ]
+
     def test_reference_markdown(self):
         result, _ = _run([_response(_report())])
         md = result.markdown
-        assert md.index("### ✅ 1. POINTS FORTS") < md.index("### ⚠️ 2. POINTS À AMÉLIORER") < md.index(
-            "### 📌 3. CONSEIL PRIORITAIRE"
+        assert md.index("### 1. Points forts") < md.index("### 2. Points à améliorer") < md.index(
+            "### 3. Conseil prioritaire"
         )
         assert "- Projet de scoring sémantique avec MiniLM et API FastAPI _(projet)_" in md
         assert "- Formation MLOps couvrant Docker et Prometheus _(formation)_" in md
         assert f"**Avant :** « {_line(6)} »" in md
         assert "**Après :** « 396 tests automatisés (pytest) pour l'API FastAPI et l'interface Gradio »" in md
         assert md.count("✓ _Vérifié automatiquement : n'ajoute aucun terme, chiffre ou outil absent") == 2
-        assert "**🎯 À acquérir (hors CV)**" in md
+        assert "#### À acquérir (hors CV)" in md
         # hors_cv: the finding is the system's facts, Claude's constat is not shown.
         assert "- le mot « RAG » est absent du CV ; le mot « RAGAS » est absent du CV → Réaliser un projet RAG évalué avec RAGAS." in md
         assert "L'offre demande RAG et RAGAS." not in md
@@ -422,7 +447,7 @@ class TestRendering:
         result, _ = _run([_response(report)])
         md = result.markdown
         assert "Aucun point à améliorer vérifiable" not in md
-        section_2 = md.split("### ⚠️ 2. POINTS À AMÉLIORER")[1].split("### 📌")[0]
+        section_2 = md.split("### 2. Points à améliorer")[1].split("### 3.")[0]
         assert "_1 élément non affiché (limite de longueur)._" in section_2
         assert md.count("non affiché") == 1
 

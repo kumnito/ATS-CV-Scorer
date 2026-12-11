@@ -12,6 +12,7 @@ d'offres moins proches (sous MATCH_SCORE_MIN) sont écartées.
 from html import escape
 
 from src.services.semantic_scorer import MATCH_SCORE_GOOD, MATCH_SCORE_MIN
+from src.ui.icons import icon
 
 SKIPPED_TOOLTIP = "Non interrogé : votre intitulé a déjà donné assez d'offres proches de votre profil."
 
@@ -56,7 +57,7 @@ def search_summary_html(result, location: str, max_shown: int) -> str:
         f'<span class="summary-partial"><b>{partial}</b> partielle{"s" if partial > 1 else ""}</span>'
     )
     pills = "".join(_title_pill(title, count) for title, count in result.title_counts)
-    meta = [f"📍 {escape(location)}"]
+    meta = [f"{icon('pin')} {escape(location)}"]
     if len(matches) > max_shown:
         meta.append(f"les {max_shown} plus proches affichées")
     set_aside = total - len(matches)

@@ -17,6 +17,7 @@ orange de la carte en alerte. Toutes s'arrêtent avec `prefers-reduced-motion`.
 
 from __future__ import annotations
 
+import json
 from html import escape
 from pathlib import Path
 
@@ -327,3 +328,26 @@ def score_ring_html(score: int, label: str, sub: str, alert: bool = False) -> st
         "</div>"
         "</div>"
     )
+
+
+# Help text of the dropdowns without a value: Gradio 4.44's Dropdown has no
+# `placeholder` parameter, so the attribute is set on its input (head script,
+# like BRIDGE_JS: never gr.Blocks(js=...)). Colour: input_placeholder_color.
+PLACEHOLDERS = {"sector-override": "Choisir un autre métier…"}
+
+PLACEHOLDER_JS = (
+    "(function () {"
+    f"var P = {json.dumps(PLACEHOLDERS, ensure_ascii=False)};"
+    "function apply() {"
+    "for (var id in P) {"
+    "var input = document.querySelector('#' + id + ' input');"
+    "if (input && input.getAttribute('placeholder') !== P[id]) input.setAttribute('placeholder', P[id]);"
+    "}}"
+    "new MutationObserver(apply).observe(document.documentElement, {childList: true, subtree: true});"
+    "})();"
+)
+
+
+def head_html(*scripts: str) -> str:
+    """`head=` of gr.Blocks: each script in its own tag, then PLACEHOLDER_JS."""
+    return "".join(f"<script>{js}</script>" for js in (*scripts, PLACEHOLDER_JS))

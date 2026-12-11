@@ -4,7 +4,8 @@ Lance l'application Gradio dans ce processus, la pilote avec Playwright
 (Chromium headless) et écrit les captures dans benchmarks/private/ui/ (non
 suivi par git), sur ordinateur (1280 px) et sur mobile (390 px), à chaque
 étape : accueil, case cochée, analyse en cours, CV analysé, recherche,
-résultats, feedback en cours, feedback.
+résultats, feedback en cours, feedback ; sur grand écran (1920 × 1080 et
+2560 × 1440), accueil, CV analysé, résultats et feedback.
 
 Thème unique (« Grille néon ») : la page doit être identique en mode clair et
 en mode sombre ; l'accueil est capturé dans les deux modes, animations
@@ -15,6 +16,8 @@ Contrôles affichés à la fin (code de sortie 1 si l'un échoue) :
   (polices auto-hébergées, RGPD), et aucune balise tierce dans la page servie ;
 - avec `prefers-reduced-motion: reduce`, aucune animation en cours ;
 - aucun emoji dans la page à chaque capture (texte et attributs) ;
+- aucune barre de défilement horizontale, à chaque capture et sur l'accueil
+  de 390 à 2560 px (sol et horizon en pleine largeur) ;
 - aucun appel réel aux sources d'offres pendant un rejeu.
 
 CV déposé : la fixture synthétique tests/fixtures/synth_ai_engineer_genai.pdf
@@ -39,6 +42,7 @@ import json
 import sys
 import time
 import urllib.request
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlparse
@@ -152,6 +156,18 @@ def _wait_idle(page, timeout_s: float = 60.0) -> None:
 
 
 EMOJI_FOUND: dict[str, list[str]] = {}
+OVERFLOW_X: dict[str, int] = {}
+# Large screens: these steps only (the layout is the same at every step).
+WIDE_STEPS = ("01_accueil", "04_cv_analyse", "06_resultats", "08_feedback")
+# Horizontal scroll checked at each of these widths (home page).
+SWEEP_WIDTHS = (390, 640, 768, 1023, 1024, 1280, 1440, 1600, 1920, 2560)
+
+
+def _check_overflow_x(page, name: str) -> None:
+    """No horizontal scroll bar (full-bleed header: 100vw)."""
+    extra = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+    if extra > 0:
+        OVERFLOW_X[name] = extra
 
 
 def _check_emoji(page, name: str) -> None:
@@ -163,46 +179,51 @@ def _check_emoji(page, name: str) -> None:
         EMOJI_FOUND[name] = sorted(set(found))
 
 
-def _shot(page, name: str, full_page: bool = True) -> Path:
+def _shot(page, name: str, full_page: bool = True, only: tuple[str, ...] | None = None) -> Path | None:
+    _check_emoji(page, name)
+    _check_overflow_x(page, name)
+    if only is not None and not name.endswith(only):
+        return None
     path = OUT / f"{name}.png"
     page.screenshot(path=str(path), full_page=full_page, animations="allow")
-    _check_emoji(page, name)
     print(path)
     return path
 
 
-def _full_flow(page, prefix: str) -> None:
-    _shot(page, f"{prefix}01_accueil")
+def _full_flow(page, prefix: str, only: tuple[str, ...] | None = None) -> None:
+    shot = partial(_shot, only=only)
+    shot(page, f"{prefix}01_accueil")
     page.get_by_label("J'accepte ce traitement").check()
     time.sleep(0.8)
-    _shot(page, f"{prefix}02_case_cochee", full_page=False)
+    shot(page, f"{prefix}02_case_cochee", full_page=False)
     page.locator(".cv-upload input[type=file]").set_input_files(str(CV_PDF))
     page.locator("#pipeline-accordion").wait_for(timeout=30_000)
     time.sleep(3)
     page.locator("#pipeline-accordion").evaluate("e => e.scrollIntoView({block: 'start'})")
-    _shot(page, f"{prefix}03_analyse_en_cours", full_page=False)
+    shot(page, f"{prefix}03_analyse_en_cours", full_page=False)
     page.get_by_text("Corriger le secteur / métier").wait_for(timeout=90_000)
     _wait_idle(page)
-    _shot(page, f"{prefix}04_cv_analyse")
+    shot(page, f"{prefix}04_cv_analyse")
     page.get_by_role("tab", name="Recherche d'offres").click()
     time.sleep(0.8)
-    _shot(page, f"{prefix}05_recherche", full_page=False)
+    shot(page, f"{prefix}05_recherche", full_page=False)
     page.get_by_role("button", name="Rechercher des offres").click()
     page.locator(".search-summary").wait_for(timeout=120_000)
     _wait_idle(page)
     page.locator(".search-summary").evaluate("e => e.scrollIntoView({block: 'start'})")
-    _shot(page, f"{prefix}06_resultats", full_page=False)
-    _shot(page, f"{prefix}06_resultats_page")
+    shot(page, f"{prefix}06_resultats", full_page=False)
+    shot(page, f"{prefix}06_resultats_page")
     page.get_by_role("button", name="Analyser cette offre").first.click()
     page.get_by_text("Vérification des suggestions").first.wait_for(timeout=30_000)
     page.locator(".job-slot").first.evaluate("e => e.scrollIntoView({block: 'start'})")
-    _shot(page, f"{prefix}07_feedback_en_cours", full_page=False)
+    shot(page, f"{prefix}07_feedback_en_cours", full_page=False)
     page.get_by_text("Conseil prioritaire").first.wait_for(timeout=30_000)
     _wait_idle(page)
     page.locator(".job-slot").first.evaluate("e => e.scrollIntoView({block: 'start'})")
-    _shot(page, f"{prefix}08_feedback", full_page=False)
-    page.locator(".job-slot").first.screenshot(path=str(OUT / f"{prefix}08_feedback_carte.png"))
-    print(OUT / f"{prefix}08_feedback_carte.png")
+    shot(page, f"{prefix}08_feedback", full_page=False)
+    if only is None:
+        page.locator(".job-slot").first.screenshot(path=str(OUT / f"{prefix}08_feedback_carte.png"))
+        print(OUT / f"{prefix}08_feedback_carte.png")
 
 
 def _no_title_flow(page, prefix: str) -> None:
@@ -310,12 +331,18 @@ def main() -> int:
             failures.append(f"balises tierces dans la page : {tags}")
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
-            for prefix, viewport in (
-                ("desktop_", {"width": 1280, "height": 900}),
-                ("mobile_", {"width": 390, "height": 844}),
+            for prefix, viewport, only in (
+                ("desktop_", {"width": 1280, "height": 900}, None),
+                ("mobile_", {"width": 390, "height": 844}, None),
+                ("ecran_1920_", {"width": 1920, "height": 1080}, WIDE_STEPS),
+                ("ecran_2560_", {"width": 2560, "height": 1440}, WIDE_STEPS),
             ):
                 page = _open(browser, viewport, third_party=third_party)
-                _full_flow(page, prefix)
+                _full_flow(page, prefix, only)
+                page.close()
+            for width in SWEEP_WIDTHS:
+                page = _open(browser, {"width": width, "height": 900}, third_party=third_party)
+                _check_overflow_x(page, f"accueil_{width}px")
                 page.close()
             # Same look whatever the browser or Gradio colour mode.
             for name, query, scheme in (("clair", "?__theme=light", "light"), ("sombre", "?__theme=dark", "dark")):
@@ -351,6 +378,9 @@ def main() -> int:
         print(f"requêtes absentes du rejeu (liste vide renvoyée) : {len(report['missing'])}")
         for key in report["missing"]:
             print(f"  - {key.split('|')[0]}")
+    print(f"défilement horizontal : {len(OVERFLOW_X)} page(s) ({len(SWEEP_WIDTHS)} largeurs + chaque capture)")
+    for name, extra in OVERFLOW_X.items():
+        failures.append(f"défilement horizontal dans {name} (+{extra} px)")
     print(f"captures avec un emoji : {len(EMOJI_FOUND)}")
     for name, chars in EMOJI_FOUND.items():
         failures.append(f"emoji dans {name} : {' '.join(chars)}")

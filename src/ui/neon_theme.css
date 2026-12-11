@@ -36,8 +36,16 @@ html, body { background: #05070D !important; color-scheme: dark; }
     --app-badge-text: var(--neon-cyan);
     --match-strong-text: var(--neon-cyan);
     --match-partial-text: var(--neon-orange-text);
-    max-width: 1168px !important;
+    /* Colonne : sous 1024 px, aucune limite (mobile et tablette inchangés) ;
+       de 1024 à 1440 px, marges de 48 à 120 px ; au-delà, contenu de 1200 px
+       (+ 2 × 32 px de marge intérieure de Gradio). Une seule formule, sans
+       @media : Gradio ne garde pas .gradio-container dans un @media. Le
+       second terme vaut des milliers de px sous 1024 px, 0 ou moins au-dessus. */
+    max-width: min(1264px, max(calc(100vw - 32px - (100vw - 1024px) * 0.3462), calc((1024px - 100vw) * 1000))) !important;
     margin: 0 auto !important;
+    /* Gradio la met en overflow: hidden, ce qui coupe le sol pleine largeur ;
+       la coupe horizontale se fait sur gradio-app (largeur de la fenêtre). */
+    overflow: visible !important;
     background: var(--neon-bg) !important;
     color: var(--neon-text);
     font-family: var(--neon-body);
@@ -45,6 +53,9 @@ html, body { background: #05070D !important; color-scheme: dark; }
 .gradio-container a { color: var(--neon-cyan); }
 .gradio-container a:hover { color: var(--neon-cyan-hover); }
 /* Pied de page de Gradio : mention gardée, en gris secondaire et en petit */
+/* Sol et horizon en pleine largeur (≥ 1024 px) : aucune barre de défilement
+   horizontale, coupé au niveau de la fenêtre (pas de la colonne). */
+gradio-app { overflow-x: clip; }
 footer, footer a, footer button { color: var(--neon-text-2) !important; font-size: 12px !important; }
 footer a:hover, footer button:hover { color: var(--neon-cyan) !important; }
 footer img { height: 12px !important; opacity: 0.7; }
@@ -179,6 +190,46 @@ footer img { height: 12px !important; opacity: 0.7; }
     box-shadow: 0 0 24px 6px rgba(61, 242, 255, 0.55);
     pointer-events: none;
 }
+
+/* Grands écrans : sol et horizon sur toute la largeur de la fenêtre, fondus
+   sur les côtés et vers le bas ; le texte reste dans la colonne. Sous
+   1024 px, ils restent dans l'en-tête (mobile et tablette inchangés). */
+@media (min-width: 1024px) {
+    .neon-hero { overflow: visible; }
+    .neon-floor {
+        left: 50%;
+        right: auto;
+        width: 100vw;
+        margin-left: -50vw;
+    }
+    .neon-floor::after {
+        background:
+            linear-gradient(to bottom, transparent 30%, #05070D 100%),
+            linear-gradient(to right, #05070D 0%, transparent 22%, transparent 78%, #05070D 100%);
+    }
+    .neon-horizon {
+        left: 50%;
+        right: auto;
+        width: 100vw;
+        margin-left: -50vw;
+        bottom: 125px;
+        height: 52px;
+        box-shadow: none;
+        background:
+            linear-gradient(to bottom, transparent 25px, #3DF2FF 25px, #3DF2FF 27px, transparent 27px),
+            linear-gradient(to bottom, transparent 0%, rgba(61, 242, 255, 0.12) 30%, rgba(61, 242, 255, 0.5) 50%, rgba(61, 242, 255, 0.12) 70%, transparent 100%);
+        -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 20%, #000 80%, transparent 100%);
+        mask-image: linear-gradient(90deg, transparent 0%, #000 20%, #000 80%, transparent 100%);
+    }
+}
+
+/* Longueur de ligne lisible (≈ 75 caractères) dans les blocs de texte, même
+   quand le panneau est large (feedback, explications). */
+.prose p,
+.prose li,
+.overview-explain,
+.overview-secondary,
+.sector-alternatives { max-width: 38em; }
 
 /* ── Onglets ─────────────────────────────────────────────────────────────── */
 .tabs { background: transparent !important; }

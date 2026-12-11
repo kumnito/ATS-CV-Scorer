@@ -53,6 +53,7 @@ from src.ui.neon_theme import build_css, build_theme, head_html, header_html, sc
 from src.ui.self_hosted import app_kwargs as self_hosted_app_kwargs
 from src.ui.pipeline_diagram import BRIDGE_JS, get_pipeline_html, get_stage_signal
 from src.ui.privacy_notice import (
+    ADVICE_NOTICE_MD,
     CONSENT_LABEL,
     CONSENT_REQUIRED_MD,
     PRIVACY_DETAILS_LABEL,
@@ -1093,6 +1094,7 @@ def _search_reset_outputs(status: str) -> list:
         status, [], "",
         gr.update(value=_SOURCE_FILTER_ALL, visible=False),
         gr.update(value=False, visible=False),
+        gr.update(visible=False),  # advice_notice_md
     ]
     return outputs + _empty_job_slots()
 
@@ -1199,6 +1201,7 @@ def on_search(parsed_cv, region, titles, cv_embedding, active_providers, consent
         _offers_summary_html(result, location),
         gr.update(value=_SOURCE_FILTER_ALL, visible=show_filters),
         gr.update(value=False, visible=show_filters),
+        gr.update(visible=show_filters),  # advice_notice_md: once per list
     ]
     for i in range(MAX_JOB_RESULTS):
         outputs += _slot_updates(rank=i + 1, match=matches[i]) if i < len(matches) else _slot_updates()
@@ -1458,6 +1461,11 @@ with gr.Blocks(
                     elem_classes=["salary-filter"],
                 )
 
+            # Information at the time of the action, once per list: what
+            # « Analyser cette offre » sends to Claude (before the first button,
+            # mobile included).
+            advice_notice_md = gr.Markdown(ADVICE_NOTICE_MD, visible=False, elem_id="advice-notice")
+
             job_slots = []
             for _ in range(MAX_JOB_RESULTS):
                 with gr.Group(visible=False, elem_classes=["job-slot"]) as group:
@@ -1545,6 +1553,7 @@ with gr.Blocks(
         search_summary,
         source_filter_dropdown,
         salary_filter_checkbox,
+        advice_notice_md,
     ]
     for group, job_md, slot_analyze_btn, slot_feedback_md in job_slots:
         _search_outputs += [group, job_md, slot_analyze_btn, slot_feedback_md]

@@ -8,14 +8,17 @@ comportement réel du code : il doit être mis à jour avec lui (README, section
 
 from src.ui.icons import icon
 
-NOTICE_UPDATED = "9 décembre 2026"
+NOTICE_UPDATED = "11 décembre 2026"
 
-# Premier niveau, toujours visible au-dessus du dépôt : trois phrases courtes,
-# exactes par rapport au code (relu le 2026-12-09) :
-# - PDF : transform_then_delete ; état de session effacé au plus tard une heure
-#   après la fermeture de la page (même durée que le détail) ;
-# - Claude : intitulé au dépôt si non_detecte (_generate_ai_criteria), texte
-#   pseudonymisé à chaque « Analyser cette offre » (pseudonymize_lines) ;
+# Premier niveau, toujours visible à côté du dépôt : trois phrases courtes,
+# exactes par rapport au code (relu le 2026-12-11) :
+# - PDF : hébergeur Hugging Face (États-Unis), transform_then_delete ; état de
+#   session effacé au plus tard une heure après la fermeture de la page (même
+#   durée que le détail) ;
+# - Claude : traitement aux États-Unis ; intitulé au dépôt si non_detecte
+#   (_generate_ai_criteria), texte pseudonymisé à chaque « Analyser cette
+#   offre » (pseudonymize_lines), annoncé aussi au moment de l'action
+#   (ADVICE_NOTICE_MD, au-dessus des cartes d'offres) ;
 # - sites d'emploi : intitulés (jamais de compétences : l'UI ne lance pas de
 #   recherche sans intitulé) et SearchLocation (commune, département ou région).
 # Titre de niveau 2, sans emoji (système de titres, CLAUDE.md).
@@ -24,11 +27,12 @@ PRIVACY_SUMMARY_TITLE = "Vos données"
 PRIVACY_SUMMARY_MD = f"""\
 ## {PRIVACY_SUMMARY_TITLE}
 
-- Votre PDF est supprimé dès sa lecture. Votre analyse est effacée au plus tard \
-une heure après la fermeture de la page.
-- Claude (Anthropic) reçoit votre intitulé de poste si votre métier n'est pas \
-reconnu, et le texte de votre CV sans vos coordonnées seulement si vous demandez \
-un conseil.
+- Votre PDF, lu sur notre hébergeur Hugging Face (États-Unis), est supprimé dès \
+sa lecture. Votre analyse est effacée au plus tard une heure après la fermeture \
+de la page.
+- Claude, l'IA d'Anthropic (traitement aux États-Unis), reçoit votre intitulé de \
+poste si votre métier n'est pas reconnu, et le texte de votre CV sans vos \
+coordonnées seulement si vous demandez un conseil.
 - Pour la recherche d'offres, seuls des intitulés de poste et votre ville (ou la \
 région choisie) sont transmis aux sites d'emploi.
 """
@@ -43,7 +47,7 @@ PRIVACY_DETAILS_MD = f"""\
 à votre demande, rédiger un conseil personnalisé pour une offre.
 
 **Base légale :** consentement (article 6.1.a du RGPD), donné en cochant la case \
-ci-dessous et retirable à tout moment.
+« J'accepte que mon CV soit analysé… » de la zone de dépôt, et retirable à tout moment.
 
 **Données traitées :** le contenu du PDF que vous déposez (texte, et les \
 coordonnées qu'il contient : nom, e-mail, téléphone, adresse, liens), les \
@@ -128,16 +132,27 @@ Ne déposez pas le CV d'une autre personne sans son accord.
 *Dernière mise à jour : {NOTICE_UPDATED}.*
 """
 
-# Consentement éclairé : la case suit le résumé et le détail (destinataires
-# nommés un à un, dont Hugging Face, Adzuna, France Travail et Jooble).
+# Consentement éclairé : la case renvoie aux conditions affichées à côté
+# (résumé, puis détail : destinataires nommés un à un, transferts hors UE et
+# leurs garanties). L'envoi à Claude n'étant pas systématique, il est annoncé
+# au moment de l'action (ADVICE_NOTICE_MD), pas dans la case (2026-12-11).
+# « ci-contre » never cut at its hyphen (mobile): word joiners (U+2060,
+# invisible) on both sides; the hyphen stays the font's own glyph.
 CONSENT_LABEL = (
-    "J'accepte ce traitement, y compris l'envoi à Anthropic (États-Unis) et aux "
-    "sites d'offres d'emploi."
+    "J'accepte que mon CV soit analysé et utilisé pour chercher des offres "
+    "d'emploi, selon les conditions ci\u2060-\u2060contre."
 )
 
 CONSENT_REQUIRED_MD = icon("lock", tone="inherit") + (
-    " Cochez la case « J'accepte ce traitement » (onglet « Analyse du CV ») "
+    " Cochez la case « J'accepte que mon CV soit analysé… » (onglet « Analyse du CV ») "
     "pour utiliser ce service."
+)
+
+# Information au moment de l'envoi à Claude : une fois par liste d'offres,
+# au-dessus des cartes et de leurs boutons « Analyser cette offre ».
+ADVICE_NOTICE_MD = (
+    "Le conseil est rédigé par Claude, l'IA d'Anthropic : le texte de votre CV lui "
+    "est transmis sans vos coordonnées et traité aux États-Unis."
 )
 
 UPLOAD_LOCKED_MD = "Cochez la case ci-dessus pour déposer votre CV."

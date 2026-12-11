@@ -66,3 +66,14 @@ def test_steps_are_numbered_across_the_tabs(ui):
         assert label in config
     assert "Rechercher</div>" not in config
     assert "Offres d&#x27;emploi" in config or "Offres d'emploi" in config
+
+
+def test_advice_notice_shows_once_with_the_results_only(ui):
+    # Hidden with no result (and when consent is withdrawn: same outputs).
+    reset = ui._search_reset_outputs("")
+    assert len(reset) == 6 + 4 * ui.MAX_JOB_RESULTS
+    assert reset[5]["visible"] is False
+    # A single component, above the cards (not one per card).
+    notices = [c for c in ui.demo.config["components"] if c.get("props", {}).get("elem_id") == "advice-notice"]
+    assert len(notices) == 1
+    assert notices[0]["props"]["value"] == ui.ADVICE_NOTICE_MD

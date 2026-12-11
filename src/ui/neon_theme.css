@@ -833,6 +833,11 @@ ul.options li.item.selected, ul.options li.item:hover, ul.options li.item.active
     padding-bottom: 22px !important;
 }
 
+/* Mention de l'envoi à Claude, une fois au-dessus des cartes d'offres, côté
+   des boutons « Analyser cette offre » (à gauche sur mobile : avant le 1er) */
+#advice-notice { padding: 0 !important; background: transparent !important; }
+#advice-notice p { margin: 0 0 2px auto !important; max-width: 46em; text-align: right; font-size: 12px !important; line-height: 1.5; color: var(--neon-text-2) !important; }
+
 /* Cartes d'offres */
 .job-slot {
     background: var(--neon-panel) !important;
@@ -915,6 +920,7 @@ ul.options li.item.selected, ul.options li.item:hover, ul.options li.item.active
     #tab-offers-button::after { margin-left: 7px; padding: 2px 4px 1px; font-size: 8px; letter-spacing: 0.08em; }
     #next-step .primary-cta { align-self: stretch; width: 100% !important; min-width: 0; }
     .next-step-text { font-size: 15px !important; }
+    #advice-notice p { margin: 0 !important; text-align: left; }
     .tab-nav button {
         flex: 0 1 auto;
         white-space: nowrap;

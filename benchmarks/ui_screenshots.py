@@ -18,6 +18,7 @@ Contrôles affichés à la fin (code de sortie 1 si l'un échoue) :
 - aucun emoji dans la page à chaque capture (texte et attributs) ;
 - parcours guidé : onglet des offres éteint avant l'analyse, allumé après ;
   « Trouver mes offres » ouvre l'onglet en haut, sans lancer de recherche ;
+  mention de l'envoi à Claude une fois, avant le premier « Analyser cette offre » ;
 - aucune barre de défilement horizontale, à chaque capture et sur l'accueil
   de 390 à 2560 px (sol et horizon en pleine largeur) ;
 - aucun appel réel aux sources d'offres pendant un rejeu.
@@ -215,7 +216,7 @@ def _full_flow(page, prefix: str, only: tuple[str, ...] | None = None) -> None:
     shot(page, f"{prefix}01b_offres_sans_cv", full_page=False)
     page.get_by_role("tab", name="Analyse du CV").click()
     time.sleep(0.5)
-    page.get_by_label("J'accepte ce traitement").check()
+    page.get_by_label("J'accepte que mon CV soit analysé").check()
     time.sleep(0.8)
     shot(page, f"{prefix}02_case_cochee", full_page=False)
     page.locator(".cv-upload input[type=file]").set_input_files(str(CV_PDF))
@@ -251,6 +252,15 @@ def _full_flow(page, prefix: str, only: tuple[str, ...] | None = None) -> None:
     page.locator(".search-summary").wait_for(timeout=120_000)
     _wait_idle(page)
     page.locator(".search-summary").evaluate("e => e.scrollIntoView({block: 'start'})")
+    # What « Analyser cette offre » sends to Claude: said once, before the first button.
+    notice_top, button_top, count = page.evaluate(
+        "() => { const n = document.querySelectorAll('#advice-notice');"
+        " const b = [...document.querySelectorAll('.job-slot-action')].find(e => e.offsetParent);"
+        " return [n[0] ? n[0].getBoundingClientRect().top : null,"
+        " b ? b.getBoundingClientRect().top : null, n.length]; }"
+    )
+    if count != 1 or notice_top is None or button_top is None or notice_top >= button_top:
+        JOURNEY_FAILURES.append(f"{prefix}: mention de l'envoi à Claude absente ou après le premier bouton")
     shot(page, f"{prefix}06_resultats", full_page=False)
     shot(page, f"{prefix}06_resultats_page")
     page.get_by_role("button", name="Analyser cette offre").first.click()
@@ -267,7 +277,7 @@ def _full_flow(page, prefix: str, only: tuple[str, ...] | None = None) -> None:
 
 
 def _no_title_flow(page, prefix: str) -> None:
-    page.get_by_label("J'accepte ce traitement").check()
+    page.get_by_label("J'accepte que mon CV soit analysé").check()
     page.locator(".cv-upload input[type=file]").set_input_files(str(CV_NO_TITLE))
     page.get_by_text("Corriger le secteur / métier").wait_for(timeout=90_000)
     _wait_idle(page)
@@ -321,7 +331,7 @@ def _pixel_diff(a: Path, b: Path) -> float:
 def _reduced_motion_running(browser) -> list[str]:
     """Animations still running with prefers-reduced-motion: reduce."""
     page = _open(browser, {"width": 1280, "height": 900}, reduced_motion="reduce")
-    page.get_by_label("J'accepte ce traitement").check()
+    page.get_by_label("J'accepte que mon CV soit analysé").check()
     time.sleep(0.5)
     running = page.evaluate(
         "() => document.getAnimations().filter(a => a.playState === 'running')"

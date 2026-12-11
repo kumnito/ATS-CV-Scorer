@@ -1,17 +1,41 @@
 """Encart d'information affiché avant le dépôt du CV (audit RGPD 2026-12-08)."""
 
-from src.ui.privacy_notice import CONSENT_LABEL, PRIVACY_DETAILS_MD, PRIVACY_SUMMARY_MD
+from src.ui.privacy_notice import (
+    ADVICE_NOTICE_MD,
+    CONSENT_LABEL,
+    CONSENT_REQUIRED_MD,
+    PRIVACY_DETAILS_MD,
+    PRIVACY_SUMMARY_MD,
+)
 
 _RECIPIENTS = ("Anthropic", "Hugging Face", "Adzuna", "Jooble", "France Travail")
 
 
 def test_notice_names_every_recipient():
-    # The details name each recipient; the consent box, right below, names
-    # the transfer outside the EU and the job sites.
     for recipient in _RECIPIENTS:
         assert recipient in PRIVACY_DETAILS_MD
-    assert "Anthropic (États-Unis)" in CONSENT_LABEL
-    assert "sites d'offres d'emploi" in CONSENT_LABEL
+
+
+def test_consent_box_refers_to_the_conditions_without_overstating_claude():
+    # Sending to Claude is not systematic (title if the job is not recognised,
+    # CV text only on request): the box does not claim it, the conditions
+    # next to it and the notice at the time of the action do (2026-12-11).
+    assert CONSENT_LABEL.replace("\u2060", "") == (
+        "J'accepte que mon CV soit analysé et utilisé pour chercher des offres "
+        "d'emploi, selon les conditions ci-contre."
+    )
+    assert "Anthropic" not in CONSENT_LABEL
+    assert "J'accepte ce traitement" not in CONSENT_REQUIRED_MD
+    assert "« J'accepte que mon CV soit analysé… »" in CONSENT_REQUIRED_MD
+    assert "« J'accepte que mon CV soit analysé… »" in PRIVACY_DETAILS_MD
+    assert "case ci-dessous" not in PRIVACY_DETAILS_MD  # beside it on a computer
+
+
+def test_advice_notice_at_the_time_of_the_action():
+    assert ADVICE_NOTICE_MD == (
+        "Le conseil est rédigé par Claude, l'IA d'Anthropic : le texte de votre CV lui "
+        "est transmis sans vos coordonnées et traité aux États-Unis."
+    )
 
 
 def test_first_level_is_three_short_points_matching_the_code():
@@ -29,8 +53,12 @@ def test_first_level_is_three_short_points_matching_the_code():
 
 
 def test_notice_states_transfer_retention_and_rights():
-    assert "États-Unis" in CONSENT_LABEL
+    # First level: both transfers to the United States (host, Claude).
+    summary = " ".join(PRIVACY_SUMMARY_MD.split())
+    assert "hébergeur Hugging Face (États-Unis)" in summary
+    assert "Claude, l'IA d'Anthropic (traitement aux États-Unis)" in summary
     assert "États-Unis" in PRIVACY_DETAILS_MD
+    assert "clauses contractuelles types" in PRIVACY_DETAILS_MD
     assert "30 jours" in PRIVACY_DETAILS_MD
     assert "supprimé juste après l'extraction" in PRIVACY_DETAILS_MD
     assert "CNIL" in PRIVACY_DETAILS_MD
@@ -38,7 +66,7 @@ def test_notice_states_transfer_retention_and_rights():
 
 
 def test_notice_has_no_pending_marker():
-    for text in (PRIVACY_SUMMARY_MD, PRIVACY_DETAILS_MD, CONSENT_LABEL):
+    for text in (PRIVACY_SUMMARY_MD, PRIVACY_DETAILS_MD, CONSENT_LABEL, ADVICE_NOTICE_MD):
         assert "VALIDER" not in text
 
 

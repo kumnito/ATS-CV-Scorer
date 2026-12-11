@@ -686,3 +686,27 @@ class TestVisionLLMFallback:
             cv = t.transform("dummy.pdf")
 
         assert cv.extraction_method == "ocr"
+
+
+# ── Stated duration vs. a range of bare years (timeline: « 5 mois ») ─────────
+
+
+def _entry(*texts: str):
+    from src.services.cv_transformer import _build_entry, _Line
+
+    return _build_entry([_Line(text=t, max_size=10.0, is_bold=False, x0=0.0, top=float(i)) for i, t in enumerate(texts)])
+
+
+def test_stated_duration_wins_over_a_range_of_bare_years():
+    entry = _entry("Bootcamp Machine Learning Engineer — École fictive (5 mois)", "2025 – 2026")
+    assert entry.duration_months == 5
+
+
+def test_month_precise_range_wins_over_a_stated_duration():
+    entry = _entry("Stage data (6 mois)", "janv. 2024 – mai 2024")
+    assert entry.duration_months == 4
+
+
+def test_bullets_never_give_the_duration():
+    entry = _entry("Data Analyst", "2020 – 2022", "- Réduit le délai de clôture de 3 mois")
+    assert entry.duration_months == 24

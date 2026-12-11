@@ -110,6 +110,7 @@ def _to_job_listing(item: dict) -> JobListing:
         salary_min=item.get("salary_min"),
         salary_max=item.get("salary_max"),
         contract_type=item.get("contract_type"),
+        contract_time=item.get("contract_time"),
         source=AdzunaProvider.name,
         source_color=AdzunaProvider.color,
     )

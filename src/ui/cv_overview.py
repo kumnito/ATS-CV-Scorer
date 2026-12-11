@@ -18,20 +18,21 @@ Une seule mesure des mots-clés : les mots-clés du profil trouvés dans le CV
 
 from __future__ import annotations
 
+from src.core.durations import duration_label
+
 KEYWORDS_CRITERION = "eval_profile_keywords"
 GOOD_SCORE = 75
 FAIR_SCORE = 50
 MIN_READABLE_WORDS = 150  # ATSReadability.is_machine_readable
 
 
-def years_label(years: float | None) -> str:
-    """« 1 an », « 8 ans », « moins d'un an » ; « — » when unknown."""
-    if not years:
+def years_label(years: float | None, months: int | None = None) -> str:
+    """« 5 mois » under a year, « 1 an », « 8 ans » ; « — » when unknown.
+
+    `months` (exact, when the dates are known) wins over `years`."""
+    if not months and not years:
         return "—"
-    n = round(years)
-    if n < 1:
-        return "moins d'un an"
-    return f"{n} an{'s' if n > 1 else ''}"
+    return duration_label(years=years, months=months or None)
 
 
 def job_score(criteria_results) -> int | None:

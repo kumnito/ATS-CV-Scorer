@@ -139,7 +139,7 @@ class NormalizedCV(BaseModel):
 
 class ATSReadability(BaseModel):
     layout: str                    # "single_column" | "two_columns"
-    layout_label: str              # "✅ Optimal" | "⚠️ Risque parseur"
+    layout_label: str              # "Optimal" | "Risque parseur"
     sections_found: list[str] = Field(default_factory=list)
     sections_missing: list[str] = Field(default_factory=list)
     extraction_method: str = "pdfplumber"
@@ -316,6 +316,7 @@ class JobListing(BaseModel):
     salary_min: Optional[float] = None
     salary_max: Optional[float] = None
     contract_type: Optional[str] = None
+    contract_time: Optional[str] = None  # Adzuna: full_time / part_time
     source: str = "adzuna"
     source_color: str = "#6366f1"
 

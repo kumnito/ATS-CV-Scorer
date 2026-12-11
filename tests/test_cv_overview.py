@@ -12,7 +12,15 @@ def _crit(cid, weight, ok, **kw):
 def test_years_are_agreed_in_french():
     assert years_label(1) == "1 an"
     assert years_label(8.0) == "8 ans"
-    assert years_label(0.3) == "moins d'un an"
+    assert years_label(0.3) == "4 mois"
+    assert years_label(0.97) == "1 an"
+    # Exact months (dates known) win over the rounded years.
+    assert years_label(1, months=5) == "5 mois"
+    assert years_label(None, 5) == "5 mois"
+    assert years_label(None, 11) == "11 mois"
+    assert years_label(None, 12) == "1 an"
+    assert years_label(None, 30) == "2 ans"
+    assert years_label(0.01) == "1 mois"
     assert years_label(0) == "—"
 
 

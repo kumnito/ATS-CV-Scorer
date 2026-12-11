@@ -1269,6 +1269,8 @@ def _build_entry(lines: list[_Line]) -> CVExperience:
     duration_months: Optional[int] = None
     is_current = False
     bullets: list[str] = []
+    # Duration written in a header line without dates (« Bootcamp … (5 mois) »).
+    stated_months: Optional[int] = None
 
     for line in lines:
         t = line.text.strip()
@@ -1289,6 +1291,10 @@ def _build_entry(lines: list[_Line]) -> CVExperience:
                 is_current = ic
             continue
 
+        if stated_months is None:
+            _, _, stated_months, _ = extract_date_range(t)
+
+
         # Non-bullet, non-date short line: try to extract title / company
         if JOB_TITLE_RE.search(t):
             if title is None:
@@ -1301,6 +1307,11 @@ def _build_entry(lines: list[_Line]) -> CVExperience:
                 company = t
         elif company is None and len(t) < 80:
             company = t
+
+    # A stated duration is more precise than a range of bare years
+    # (« 2025 – 2026 » counts 12 months: 5 as well as 20).
+    if stated_months and (not duration_months or (date_start and "-" not in date_start)):
+        duration_months = stated_months
 
     years = round(duration_months / 12, 1) if duration_months else None
     return CVExperience(

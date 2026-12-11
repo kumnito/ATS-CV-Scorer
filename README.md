@@ -129,7 +129,7 @@ flowchart TD
     J --> K["ClaudeFeedback\nprompt sectoriel\nà la demande"]
 
     R1 -.sans appel API.-> Tab1["Onglet : Analyse du CV"]
-    J -.filtré · ranked.-> Tab2["Onglet : Recherche d'offres"]
+    J -.filtré · ranked.-> Tab2["Onglet : Offres d'emploi"]
     K -.rate-limited session.-> Tab2
 ```
 
@@ -198,7 +198,7 @@ Chaque `SectorProfile` définit une liste de `Criterion` (id, label, poids, requ
 - `list[Recommendation]` — ordonnées par priorité (1 Fort ATS-bloquant / 2 Moyen matching / 3 Faible polish).
 - Timeline carrière — années d'expérience, année début, dernier poste, trous > 12 mois.
 
-### Onglet 2 — Recherche d'offres
+### Onglet 2 — Offres d'emploi
 
 Réutilise le CV déjà parsé. Pas de re-traitement PDF.
 

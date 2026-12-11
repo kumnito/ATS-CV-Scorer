@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 from html import escape
 import time
 
@@ -122,7 +123,7 @@ _providers = [
 _orchestrator = JobSearchOrchestrator(providers=_providers)
 
 # Display label + tagline per source, used for the source cards and the
-# "Sources actives" toggle in the "Recherche d'offres" tab.
+# "Sources actives" toggle in the "Offres d'emploi" tab.
 _PROVIDER_LABELS: dict[str, tuple[str, str]] = {
     "adzuna": ("Adzuna", "FR natif"),
     "jooble": ("Jooble", "International"),
@@ -620,6 +621,42 @@ def _format_cv_context_strip(parsed_cv, report: CVQualityReport) -> str:
 
 # ── Handler 1 : traitement du CV ─────────────────────────────────────────────
 
+# Journey analysis → offers (Règles d'interface: always guided). Step 03 has
+# the same label in the "next step" block of tab 1 and at the top of tab 2.
+STEP_FIND_OFFERS = "Trouver vos offres"
+OFFERS_TAB_LABEL = "Offres d'emploi"
+OFFERS_TAB_ID = "offers"
+_NEXT_STEP_LINE = "voyons quelles offres correspondent à votre CV."
+# After the tab switch (no search: each one counts against the Adzuna quota),
+# back to the top of the tabs; instant scroll under prefers-reduced-motion.
+SCROLL_TO_TABS_JS = (
+    "() => { const t = document.getElementById('main-tabs'); if (!t) return;"
+    " const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;"
+    " t.scrollIntoView({behavior: reduce ? 'auto' : 'smooth', block: 'start'}); }"
+)
+
+
+def _next_step_html(parsed_cv, sector_result) -> str:
+    """« 03 · Trouver vos offres » + the detected job and city, in one sentence."""
+    if parsed_cv is None:
+        return ""
+    job = _job_label(sector_result) or parsed_cv.job_title
+    location = cv_location_label(parsed_cv)  # validated city, as a search sends it
+    city = re.sub(r"^\d{5}\s+", "", location) if location else None
+    who = " · ".join(escape(part) for part in (job, city) if part)
+    text = f"{who} : {_NEXT_STEP_LINE}" if who else _NEXT_STEP_LINE[0].upper() + _NEXT_STEP_LINE[1:]
+    return (
+        '<div class="section-label">Étape suivante</div>'
+        + step_label(3, STEP_FIND_OFFERS)
+        + f'<p class="next-step-text">{text}</p>'
+    )
+
+
+def on_next_step():
+    """« Trouver mes offres » : opens the offers tab, never searches."""
+    return gr.Tabs(selected=OFFERS_TAB_ID)
+
+
 # Processing diagram: open during the analysis, folded once it is done.
 _PIPELINE_RUNNING_LABEL = "Analyse en cours…"
 _PIPELINE_DONE_LABEL = "✓ Analyse terminée — revoir les étapes"
@@ -627,15 +664,21 @@ _REGION_INFO_DEFAULT = "Remplace la ville lue sur votre CV."
 
 
 def on_analysis_started(cv_file):
-    """Before on_cv_upload: show the diagram, open, and the results area."""
+    """Before on_cv_upload: show the diagram, open, and the results area
+    (the next-step block waits for the end of the analysis)."""
     if cv_file is None:
-        return gr.update(), gr.update()
-    return gr.update(visible=True, open=True, label=_PIPELINE_RUNNING_LABEL), gr.update(visible=True)
+        return gr.update(), gr.update(), gr.update()
+    return (
+        gr.update(visible=True, open=True, label=_PIPELINE_RUNNING_LABEL),
+        gr.update(visible=True),
+        gr.update(visible=False),
+    )
 
 
-def on_analysis_finished(parsed_cv, quality_md):
+def on_analysis_finished(parsed_cv, quality_md, sector_result=None):
     """After on_cv_upload: fold the diagram into one line; the region field
-    says which city of the CV it would replace."""
+    says which city of the CV it would replace; the next-step block leads to
+    the offers tab."""
     if parsed_cv is None:
         # Cleared, refused or failed: no diagram; the results area stays only
         # to show an error message.
@@ -643,6 +686,8 @@ def on_analysis_finished(parsed_cv, quality_md):
             gr.update(visible=False),
             gr.update(visible=bool(quality_md)),
             gr.update(info=_REGION_INFO_DEFAULT),
+            gr.update(visible=False),
+            "",
         )
     city = cv_location_label(parsed_cv)
     info = (
@@ -654,6 +699,8 @@ def on_analysis_finished(parsed_cv, quality_md):
         gr.update(visible=True, open=False, label=_PIPELINE_DONE_LABEL),
         gr.update(visible=True),
         gr.update(info=info),
+        gr.update(visible=True),
+        _next_step_html(parsed_cv, sector_result),
     )
 
 
@@ -925,7 +972,7 @@ def _job_label(sector_result) -> str | None:
 
 
 def on_sector_override(choice, normalized_cv, parsed_cv):
-    unchanged = (gr.update(),) * 5
+    unchanged = (gr.update(),) * 6
     if not choice or choice.startswith("──"):
         return unchanged
     profile_id = _JOB_TITLE_TO_PROFILE_ID.get(choice)
@@ -933,7 +980,10 @@ def on_sector_override(choice, normalized_cv, parsed_cv):
         return unchanged
     forced = SectorDetector.make_forced_result(profile_id)
     if normalized_cv is None:
-        return _format_sector_detection_html(forced, is_forced=True), "", forced, gr.update(), gr.update()
+        return (
+            _format_sector_detection_html(forced, is_forced=True), "", forced, gr.update(), gr.update(),
+            _next_step_html(parsed_cv, forced),
+        )
     # parsed_cv has skills_flat populated (NLP); fall back to normalized_cv if missing.
     cv_for_scoring = parsed_cv if parsed_cv is not None else normalized_cv
     quality_report = _cv_quality_scorer.score(cv_for_scoring, sector_result=forced)
@@ -944,6 +994,7 @@ def on_sector_override(choice, normalized_cv, parsed_cv):
         quality_report,
         # The main score follows the job: the overview is recomputed with it.
         _format_metrics_html(normalized_cv, quality_report, quality_report.criteria_results, forced.job_title),
+        _next_step_html(parsed_cv, forced),
     )
 
 
@@ -1262,10 +1313,11 @@ with gr.Blocks(
     ai_criteria_state = gr.State(None)
     pipeline_stage_state = gr.State(None)
 
-    with gr.Tabs():
+    # Two tabs read as one journey: analysis → offers (arrow, lit tab: CSS).
+    with gr.Tabs(elem_id="main-tabs") as main_tabs:
 
         # ── Onglet 1 : Analyse du CV ──────────────────────────────────────────
-        with gr.Tab("Analyse du CV"):
+        with gr.Tab("Analyse du CV", id="analysis", elem_id="tab-analysis"):
             # Step 1, one action: read what happens to the data, accept, drop the PDF.
             with gr.Row(equal_height=False, elem_id="upload-row"):
                 with gr.Column(scale=7, min_width=320, elem_classes=["neon-panel", "panel-main"]):
@@ -1322,11 +1374,18 @@ with gr.Blocks(
                         quality_md = gr.Markdown(elem_classes=["neon-card"])
                         sector_criteria_html = gr.HTML(elem_classes=["step-block"])
                         timeline_md = gr.Markdown(elem_classes=["neon-card"])
+                # End of the analysis: the next step, one primary action. Opens
+                # the offers tab, titles and city already there; never searches.
+                with gr.Column(visible=False, elem_id="next-step", elem_classes=["neon-panel", "panel-main"]) as next_step_col:
+                    next_step_html = gr.HTML(elem_classes=["step-block"])
+                    next_step_btn = gr.Button(
+                        "Trouver mes offres →", variant="primary", elem_classes=["primary-cta"],
+                    )
 
-        # ── Onglet 2 : Recherche d'offres ─────────────────────────────────────
-        with gr.Tab("Recherche d'offres"):
+        # ── Onglet 2 : Offres d'emploi ────────────────────────────────────────
+        with gr.Tab(OFFERS_TAB_LABEL, id=OFFERS_TAB_ID, elem_id="tab-offers"):
             with gr.Column(elem_classes=["neon-panel", "panel-main"]):
-                gr.HTML(step_label(3, "Rechercher"), elem_classes=["step-block"])
+                gr.HTML(step_label(3, STEP_FIND_OFFERS), elem_classes=["step-block"])
                 gr.Markdown("Trouvez les offres proches de votre CV, classées de la plus à la moins proche.")
                 cv_context_md = gr.Markdown(_NO_CV_MD, elem_classes=["cv-context"])
                 with gr.Row(equal_height=False):
@@ -1452,14 +1511,14 @@ with gr.Blocks(
     )
     _analysis_finished = dict(
         fn=on_analysis_finished,
-        inputs=[parsed_cv_state, quality_md],
-        outputs=[pipeline_accordion, results_column, region_dropdown],
+        inputs=[parsed_cv_state, quality_md, sector_result_state],
+        outputs=[pipeline_accordion, results_column, region_dropdown, next_step_col, next_step_html],
         show_progress="hidden",
     )
     cv_input.upload(
         fn=on_analysis_started,
         inputs=[cv_input],
-        outputs=[pipeline_accordion, results_column],
+        outputs=[pipeline_accordion, results_column, next_step_col],
         show_progress="hidden",
     ).then(
         fn=on_cv_upload,
@@ -1474,7 +1533,10 @@ with gr.Blocks(
         fn=on_sector_override,
         inputs=[sector_override_dropdown, normalized_cv_state, parsed_cv_state],
         outputs=[sector_detection_html, sector_criteria_html, sector_result_state, quality_report_state,
-                 metrics_html],
+                 metrics_html, next_step_html],
+    )
+    next_step_btn.click(fn=on_next_step, outputs=main_tabs, show_progress="hidden").then(
+        fn=None, js=SCROLL_TO_TABS_JS,
     )
 
     _search_outputs = [

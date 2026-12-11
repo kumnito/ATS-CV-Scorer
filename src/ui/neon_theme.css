@@ -89,6 +89,7 @@ footer img { height: 12px !important; opacity: 0.7; }
 @keyframes neon-trail { from { transform: translateX(-100%); } to { transform: translateX(160px); } }
 @keyframes neon-spin { to { transform: rotate(360deg); } }
 @keyframes neon-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@keyframes neon-pop { 0%, 100% { transform: scale(1); } 45% { transform: scale(1.22); } }
 
 /* ── En-tête : logo, accroche, sol quadrillé ─────────────────────────────── */
 #neon-header {
@@ -253,6 +254,63 @@ footer img { height: 12px !important; opacity: 0.7; }
     text-shadow: 0 0 12px rgba(61, 242, 255, 0.55);
 }
 .tabitem { background: transparent !important; border: none !important; padding: 24px 0 0 !important; }
+
+/* Onglets comme parcours (analyse → offres) : flèche au trait entre les deux ;
+   une fois l'analyse terminée (vue d'ensemble .overview présente), l'onglet des
+   offres passe en cyan, avec une lueur et une pastille « Suivant » qui pulse
+   une fois (aucune en mouvement réduit). Contenu des onglets inactifs gardé
+   dans la page par Gradio : body:has(.overview) suit l'analyse. */
+#tab-offers-button { position: relative; margin-left: 30px !important; }
+#tab-offers-button::before {
+    content: "";
+    position: absolute;
+    left: -26px;
+    top: 50%;
+    width: 16px;
+    height: 16px;
+    margin-top: -8px;
+    background: var(--neon-text-2);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12h15M13 6l6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12h15M13 6l6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+body:has(.overview) #tab-offers-button {
+    color: var(--neon-cyan) !important;
+    text-shadow: 0 0 14px rgba(61, 242, 255, 0.75);
+}
+body:has(.overview) #tab-offers-button::before { background: var(--neon-cyan); }
+body:has(.overview) #tab-offers-button:not(.selected)::after {
+    content: "Suivant";
+    display: inline-block;
+    margin-left: 10px;
+    padding: 3px 7px 2px;
+    border: 1px solid var(--neon-border);
+    border-radius: 999px;
+    background: rgba(61, 242, 255, 0.12);
+    box-shadow: 0 0 12px rgba(61, 242, 255, 0.35);
+    font-family: var(--neon-display);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    line-height: 1.2;
+    text-transform: uppercase;
+    text-shadow: none;
+    color: var(--neon-cyan);
+    vertical-align: 1px;
+    animation: neon-pop 0.9s ease-out 0.2s 1;
+}
+
+/* Bloc « Étape suivante » : fin de l'analyse, une action principale */
+#next-step { margin-top: 8px; gap: 12px !important; }
+#next-step .step-label { margin-bottom: 0; }
+#next-step .next-step-text {
+    margin: 6px 0 0 !important;
+    max-width: 46em;  /* une phrase : pas de mot seul sur la ligne suivante */
+    text-wrap: pretty;
+    font-size: 17px !important;
+    line-height: 1.5;
+    color: var(--neon-heading) !important;
+}
+#next-step .primary-cta { align-self: flex-start; width: auto !important; min-width: 280px; flex: none !important; }
 
 /* ── Panneaux ────────────────────────────────────────────────────────────── */
 .neon-panel {
@@ -852,11 +910,16 @@ ul.options li.item.selected, ul.options li.item:hover, ul.options li.item.active
     .neon-panel { padding: 18px !important; min-width: 100% !important; }
     #privacy-col { order: -1; }
     .tab-nav { flex-wrap: nowrap !important; }
+    #tab-offers-button { margin-left: 20px !important; }
+    #tab-offers-button::before { left: -18px; width: 13px; height: 13px; margin-top: -6.5px; }
+    #tab-offers-button::after { margin-left: 7px; padding: 2px 4px 1px; font-size: 8px; letter-spacing: 0.08em; }
+    #next-step .primary-cta { align-self: stretch; width: 100% !important; min-width: 0; }
+    .next-step-text { font-size: 15px !important; }
     .tab-nav button {
-        flex: 1 1 0;
+        flex: 0 1 auto;
         white-space: nowrap;
-        padding: 10px 6px !important;
-        letter-spacing: 0.04em !important;
+        padding: 10px 4px !important;
+        letter-spacing: 0.03em !important;
         font-size: 10px !important;
     }
     .criterion-bar { width: 40px; }

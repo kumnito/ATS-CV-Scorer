@@ -74,7 +74,7 @@ ressemble pas à votre nom ; sinon la recherche porte sur toute la France. La \
 région que vous choisissez remplace toujours la localisation du CV.
 
 **Jooble est désactivée par défaut :** elle ne reçoit rien tant que vous ne la \
-cochez pas dans « Sources actives » (onglet « Recherche d'offres »).
+cochez pas dans « Sources actives » (onglet « Offres d'emploi »).
 
 **Ce que le texte envoyé à Anthropic contient :** les 6 000 premiers caractères de \
 votre CV, ligne par ligne, sans l'en-tête : votre nom, vos coordonnées et la ville \

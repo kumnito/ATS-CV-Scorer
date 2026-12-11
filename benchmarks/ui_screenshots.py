@@ -16,6 +16,8 @@ Contrôles affichés à la fin (code de sortie 1 si l'un échoue) :
   (polices auto-hébergées, RGPD), et aucune balise tierce dans la page servie ;
 - avec `prefers-reduced-motion: reduce`, aucune animation en cours ;
 - aucun emoji dans la page à chaque capture (texte et attributs) ;
+- parcours guidé : onglet des offres éteint avant l'analyse, allumé après ;
+  « Trouver mes offres » ouvre l'onglet en haut, sans lancer de recherche ;
 - aucune barre de défilement horizontale, à chaque capture et sur l'accueil
   de 390 à 2560 px (sol et horizon en pleine largeur) ;
 - aucun appel réel aux sources d'offres pendant un rejeu.
@@ -117,6 +119,7 @@ class ReplayProvider:
     def fetch(self, query, location=None, distance=None, max_results=30):
         from src.core.schemas import JobListing
 
+        self._report["fetches"] += 1
         key = f"{self.name}|{query}|{location!r}|{distance}|{max_results}"
         if self._mode != "live" and key in self._store:
             return [JobListing(**item) for item in self._store[key]]
@@ -156,9 +159,13 @@ def _wait_idle(page, timeout_s: float = 60.0) -> None:
 
 
 EMOJI_FOUND: dict[str, list[str]] = {}
+# Journey analysis → offers: checks of the flow (tab lit, no search on
+# « Trouver mes offres », view back at the top of the tabs).
+JOURNEY_FAILURES: list[str] = []
+REPORT: dict = {"missing": [], "real_calls": 0, "fetches": 0}
 OVERFLOW_X: dict[str, int] = {}
 # Large screens: these steps only (the layout is the same at every step).
-WIDE_STEPS = ("01_accueil", "04_cv_analyse", "06_resultats", "08_feedback")
+WIDE_STEPS = ("01_accueil", "04_cv_analyse", "04b_etape_suivante", "05_recherche", "06_resultats", "08_feedback")
 # Horizontal scroll checked at each of these widths (home page).
 SWEEP_WIDTHS = (390, 640, 768, 1023, 1024, 1280, 1440, 1600, 1920, 2560)
 
@@ -190,9 +197,24 @@ def _shot(page, name: str, full_page: bool = True, only: tuple[str, ...] | None 
     return path
 
 
+def _offers_tab_pill(page) -> str:
+    """Content of the « Suivant » pill of the offers tab ('none' when off)."""
+    return page.evaluate(
+        "getComputedStyle(document.getElementById('tab-offers-button'), '::after').content"
+    )
+
+
 def _full_flow(page, prefix: str, only: tuple[str, ...] | None = None) -> None:
     shot = partial(_shot, only=only)
     shot(page, f"{prefix}01_accueil")
+    if "Suivant" in _offers_tab_pill(page):
+        JOURNEY_FAILURES.append(f"{prefix}: onglet Offres allumé avant toute analyse")
+    # Offers tab before any CV: the existing message, search disabled.
+    page.get_by_role("tab", name="Offres d'emploi").click()
+    page.get_by_text("Déposez d'abord votre CV").first.wait_for(timeout=10_000)
+    shot(page, f"{prefix}01b_offres_sans_cv", full_page=False)
+    page.get_by_role("tab", name="Analyse du CV").click()
+    time.sleep(0.5)
     page.get_by_label("J'accepte ce traitement").check()
     time.sleep(0.8)
     shot(page, f"{prefix}02_case_cochee", full_page=False)
@@ -204,8 +226,26 @@ def _full_flow(page, prefix: str, only: tuple[str, ...] | None = None) -> None:
     page.get_by_text("Corriger le secteur / métier").wait_for(timeout=90_000)
     _wait_idle(page)
     shot(page, f"{prefix}04_cv_analyse")
-    page.get_by_role("tab", name="Recherche d'offres").click()
-    time.sleep(0.8)
+    if "Suivant" not in _offers_tab_pill(page):
+        JOURNEY_FAILURES.append(f"{prefix}: onglet Offres non allumé après l'analyse")
+    page.locator("#next-step").evaluate("e => e.scrollIntoView({block: 'center'})")
+    time.sleep(0.5)
+    shot(page, f"{prefix}04b_etape_suivante", full_page=False)
+    fetches = REPORT["fetches"]
+    page.get_by_role("button", name="Trouver mes offres").click()
+    page.locator("#tab-offers-button.selected").wait_for(timeout=10_000)
+    _wait_idle(page)
+    time.sleep(1.0)  # smooth scroll
+    if REPORT["fetches"] != fetches or page.locator(".search-summary").count():
+        JOURNEY_FAILURES.append(f"{prefix}: « Trouver mes offres » a lancé une recherche")
+    # Tabs at the top of the view, or the page scrolled as far as it goes
+    # (offers tab shorter than the window) with the tabs in view.
+    top, at_bottom = page.evaluate(
+        "() => [document.getElementById('main-tabs').getBoundingClientRect().top,"
+        " window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2]"
+    )
+    if not (-2 <= top <= 80 or (at_bottom and 0 <= top < page.viewport_size["height"] / 2)):
+        JOURNEY_FAILURES.append(f"{prefix}: vue pas ramenée en haut de l'onglet ({top:.0f} px)")
     shot(page, f"{prefix}05_recherche", full_page=False)
     page.get_by_role("button", name="Rechercher des offres").click()
     page.locator(".search-summary").wait_for(timeout=120_000)
@@ -231,7 +271,7 @@ def _no_title_flow(page, prefix: str) -> None:
     page.locator(".cv-upload input[type=file]").set_input_files(str(CV_NO_TITLE))
     page.get_by_text("Corriger le secteur / métier").wait_for(timeout=90_000)
     _wait_idle(page)
-    page.get_by_role("tab", name="Recherche d'offres").click()
+    page.get_by_role("tab", name="Offres d'emploi").click()
     page.get_by_text("Ajoutez au moins un intitulé").wait_for(timeout=30_000)
     _shot(page, f"{prefix}01_sans_intitule", full_page=False)
     box = page.locator(".title-chips input")
@@ -306,7 +346,7 @@ def main() -> int:
     from src.ui.self_hosted import app_kwargs, third_party_resources
 
     store = json.loads(REPLAY.read_text()) if REPLAY.exists() else {}
-    report = {"missing": [], "real_calls": 0}
+    report = REPORT
     real = ui._orchestrator
     ui._orchestrator = JobSearchOrchestrator(
         providers=[ReplayProvider(p, store, mode, report) for p in real.providers]
@@ -381,6 +421,8 @@ def main() -> int:
     print(f"défilement horizontal : {len(OVERFLOW_X)} page(s) ({len(SWEEP_WIDTHS)} largeurs + chaque capture)")
     for name, extra in OVERFLOW_X.items():
         failures.append(f"défilement horizontal dans {name} (+{extra} px)")
+    print(f"parcours analyse → offres : {len(JOURNEY_FAILURES)} échec(s)")
+    failures += JOURNEY_FAILURES
     print(f"captures avec un emoji : {len(EMOJI_FOUND)}")
     for name, chars in EMOJI_FOUND.items():
         failures.append(f"emoji dans {name} : {' '.join(chars)}")

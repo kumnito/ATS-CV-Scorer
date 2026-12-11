@@ -187,9 +187,22 @@ def _check_emoji(page, name: str) -> None:
         EMOJI_FOUND[name] = sorted(set(found))
 
 
+# Font faces the browser actually loaded (it loads a face only to render text
+# with it): capture name → {"Inter 400 U+0-FF…", …}.
+FONTS_LOADED: dict[str, set[str]] = {}
+_LOADED_FACES_JS = """async () => { await document.fonts.ready;
+  return [...document.fonts].filter(f => f.status === 'loaded')
+    .map(f => `${f.family.replace(/["']/g, '')} ${f.weight} ${f.unicodeRange.split(',')[0]}`); }"""
+
+
+def _check_fonts(page, name: str) -> None:
+    FONTS_LOADED[name] = set(page.evaluate(_LOADED_FACES_JS))
+
+
 def _shot(page, name: str, full_page: bool = True, only: tuple[str, ...] | None = None) -> Path | None:
     _check_emoji(page, name)
     _check_overflow_x(page, name)
+    _check_fonts(page, name)
     if only is not None and not name.endswith(only):
         return None
     path = OUT / f"{name}.png"
@@ -432,6 +445,14 @@ def main() -> int:
     for name, extra in OVERFLOW_X.items():
         failures.append(f"défilement horizontal dans {name} (+{extra} px)")
     print(f"parcours analyse → offres : {len(JOURNEY_FAILURES)} échec(s)")
+    # Orbitron (headings) and Inter (body text) applied on every capture.
+    no_font = [n for n, faces in FONTS_LOADED.items()
+               if not any(f.startswith("Orbitron ") for f in faces)
+               or not any(f.startswith("Inter ") for f in faces)]
+    used = sorted(set().union(*FONTS_LOADED.values())) if FONTS_LOADED else []
+    print(f"polices chargées (union des captures) : {', '.join(used)}")
+    print(f"captures sans Orbitron ou Inter : {len(no_font)}")
+    failures += [f"{n}: Orbitron ou Inter non appliquée" for n in no_font]
     failures += JOURNEY_FAILURES
     print(f"captures avec un emoji : {len(EMOJI_FOUND)}")
     for name, chars in EMOJI_FOUND.items():

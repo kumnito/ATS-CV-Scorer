@@ -6,8 +6,9 @@ valeur en mode clair et en mode sombre (`_dark`), et le CSS n'a aucune règle
 `.dark` ; le navigateur ou `?__theme=dark` ne change rien.
 
 Polices : Orbitron (titres, étiquettes, chiffres clés) et Inter (texte
-courant), licence OFL, fichiers woff2 dans assets/fonts/, servis par
-l'application (`self_hosted.SelfHostedAssets`) : aucun appel à Google Fonts.
+courant), licence OFL, intégrées en base64 dans assets/fonts/fonts.css
+(`src.ui.fonts`), servi par l'application (`self_hosted.SelfHostedAssets`) et
+chargé par `head_html()` : aucun appel à Google Fonts, aucun binaire suivi.
 
 Animations (CSS seul, propriétés `transform` / `opacity`, rendues par le
 compositeur) : sol quadrillé sous l'en-tête et ligne d'horizon, traînées de
@@ -23,7 +24,7 @@ from pathlib import Path
 
 import gradio as gr
 
-from src.ui.self_hosted import ASSETS_DIR, ASSETS_URL
+from src.ui.fonts import fonts_css_url
 
 # ── Jetons ───────────────────────────────────────────────────────────────────
 BG = "#05070D"
@@ -75,38 +76,6 @@ CONTRAST_PAIRS: list[tuple[str, str, list[str]]] = [
     ("schéma : sous-titre d'étape", TEXT_SECONDARY, [PANEL_SOLID]),
     ("score dans l'anneau", HEADING, _ON_PANEL),
 ]
-
-# ── Polices auto-hébergées ───────────────────────────────────────────────────
-FONT_DIR = ASSETS_DIR / "fonts"
-# Inter : sous-ensembles latin et latin étendu (plages Unicode de Fontsource) ;
-# le navigateur ne télécharge un fichier que si la page utilise sa plage.
-_LATIN = (
-    "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,"
-    "U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
-)
-_LATIN_EXT = (
-    "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,"
-    "U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,"
-    "U+2C60-2C7F,U+A720-A7FF"
-)
-FONT_FILES: list[tuple[str, int, str, str]] = [
-    ("Orbitron", w, f"orbitron-latin-{w}-normal.woff2", _LATIN) for w in (500, 700, 900)
-] + [
-    ("Inter", w, f"inter-{subset}-{w}-normal.woff2", ranges)
-    for w in (400, 500, 600)
-    for subset, ranges in (("latin", _LATIN), ("latin-ext", _LATIN_EXT))
-]
-
-
-def font_face_css() -> str:
-    return "\n".join(
-        "@font-face {"
-        f" font-family: '{family}'; font-style: normal; font-weight: {weight};"
-        f" font-display: swap; src: url('{ASSETS_URL}/fonts/{name}') format('woff2');"
-        f" unicode-range: {ranges}; }}"
-        for family, weight, name, ranges in FONT_FILES
-    )
-
 
 # ── Thème Gradio (composants natifs) ─────────────────────────────────────────
 _NEUTRAL = gr.themes.Color(
@@ -266,7 +235,7 @@ CSS_PATH = Path(__file__).with_name("neon_theme.css")
 
 
 def build_css() -> str:
-    return font_face_css() + "\n" + CSS_PATH.read_text(encoding="utf-8")
+    return CSS_PATH.read_text(encoding="utf-8")
 
 
 # ── Fragments HTML ───────────────────────────────────────────────────────────
@@ -353,5 +322,7 @@ PLACEHOLDER_JS = (
 
 
 def head_html(*scripts: str) -> str:
-    """`head=` of gr.Blocks: each script in its own tag, then PLACEHOLDER_JS."""
-    return "".join(f"<script>{js}</script>" for js in (*scripts, PLACEHOLDER_JS))
+    """`head=` of gr.Blocks: the fonts stylesheet, each script in its own tag,
+    then PLACEHOLDER_JS."""
+    link = f'<link rel="stylesheet" href="{fonts_css_url()}">'
+    return link + "".join(f"<script>{js}</script>" for js in (*scripts, PLACEHOLDER_JS))

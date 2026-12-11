@@ -1,7 +1,7 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    Thème « Grille néon » (maquette : docs/design/reference_grille_neon.html)
-   Une seule apparence : aucune règle .dark. Les @font-face sont générés par
-   neon_theme.font_face_css() (polices servies par l'application).
+   Une seule apparence : aucune règle .dark. Les polices (Orbitron, Inter) sont
+   dans assets/fonts/fonts.css, en base64, chargé par neon_theme.head_html().
 
    Gradio 4.44 recopie chaque règle avec le préfixe
    « gradio-app .gradio-container.gradio-container-4-44-0 .contain », et dans

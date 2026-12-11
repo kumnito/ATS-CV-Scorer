@@ -65,11 +65,11 @@ def test_middleware_leaves_other_responses_alone():
 
 def test_fonts_and_script_are_served_with_their_type_and_long_cache():
     client = _client()
-    font = client.get("/neon-assets/fonts/orbitron-latin-700-normal.woff2")
-    assert font.status_code == 200
-    assert font.headers["content-type"] == "font/woff2"
-    assert "immutable" in font.headers["cache-control"]
-    assert font.content[:4] == b"wOF2"
+    fonts = client.get("/neon-assets/fonts/fonts.css")
+    assert fonts.status_code == 200
+    assert fonts.headers["content-type"] == "text/css; charset=utf-8"
+    assert "immutable" in fonts.headers["cache-control"]
+    assert fonts.text.count("@font-face") == 6
     script = client.get(IFRAME_RESIZER_URL)
     assert script.status_code == 200 and "License: MIT" in script.text
 
@@ -81,6 +81,9 @@ def test_only_listed_files_are_served():
         "/neon-assets/../app.py",
         "/neon-assets/fonts/../../.env",
         "/neon-assets/fonts/missing.woff2",
+        # Source fonts (git-ignored, present locally): embedded, never served.
+        "/neon-assets/fonts/src/orbitron-latin-700-normal.woff2",
+        "/neon-assets/fonts/orbitron-latin-700-normal.woff2",
     ):
         assert client.get(path).status_code == 404, path
 

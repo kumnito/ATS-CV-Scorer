@@ -1,4 +1,4 @@
-.PHONY: install install-dev run dev test lint format clean update-lexicons update-communes install-ocr benchmark benchmark-sectoriel fixtures
+.PHONY: install install-dev run dev test lint format clean update-lexicons update-communes fonts fonts-check install-ocr benchmark benchmark-sectoriel fixtures
 
 VENV := .venv
 PYTHON := $(VENV)/bin/python
@@ -34,6 +34,13 @@ update-lexicons: install
 
 update-communes: install
 	$(PYTHON) scripts/update_communes.py
+
+# Polices en base64 dans assets/fonts/fonts.css (sources : assets/fonts/README.md)
+fonts: install
+	$(PYTHON) scripts/embed_fonts.py
+
+fonts-check: install
+	$(PYTHON) scripts/embed_fonts.py --check
 
 install-ocr: install
 	sudo apt-get install -y tesseract-ocr tesseract-ocr-fra poppler-utils

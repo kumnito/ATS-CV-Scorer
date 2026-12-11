@@ -13,9 +13,10 @@ Gradio 4.44 adds three third-party contacts of its own to every page:
 `SelfHostedAssets` (pure ASGI middleware, passed to ``demo.launch(app_kwargs=...)``)
 rewrites the HTML pages served by Gradio: the preconnect links are removed and
 the iframe-resizer script is served from this application. It also serves the
-files of ``assets/`` under ``/neon-assets/`` (fonts of the "Grille néon" theme,
-OFL licence; iframe-resizer, MIT licence), from a fixed list: nothing else in
-the folder, no path built from the request.
+files of ``assets/`` under ``/neon-assets/`` (``fonts/fonts.css``: the fonts of
+the "Grille néon" theme in base64, OFL licence; iframe-resizer, MIT licence),
+from a fixed list: nothing else in the folder (not the source ``.woff2``), no
+path built from the request.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from starlette.middleware import Middleware
 ASSETS_DIR = Path(__file__).resolve().parents[2] / "assets"
 ASSETS_URL = "/neon-assets"
 
-_MEDIA_TYPES = {".woff2": "font/woff2", ".js": "text/javascript; charset=utf-8"}
+_MEDIA_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 # Served files, read once: relative path → (bytes, media type).
 _SERVED: dict[str, tuple[bytes, str]] = {
     path.relative_to(ASSETS_DIR).as_posix(): (path.read_bytes(), _MEDIA_TYPES[path.suffix])

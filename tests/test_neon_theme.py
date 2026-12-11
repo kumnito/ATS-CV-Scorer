@@ -8,8 +8,6 @@ import pytest
 from src.ui import neon_theme
 from src.ui.neon_theme import (
     CONTRAST_PAIRS,
-    FONT_DIR,
-    FONT_FILES,
     build_css,
     build_theme,
     header_html,
@@ -88,15 +86,10 @@ def test_css_has_no_dark_rule_and_no_third_party_url():
     assert "googleapis" not in css and "gstatic" not in css
 
 
-def test_every_font_face_points_to_a_file_with_its_licence():
-    css = neon_theme.font_face_css()
-    for family, weight, name, _ranges in FONT_FILES:
-        assert (FONT_DIR / name).is_file(), name
-        assert f"/neon-assets/fonts/{name}" in css
-    assert {f[0] for f in FONT_FILES} == {"Orbitron", "Inter"}
-    assert {(f[0], f[1]) for f in FONT_FILES} >= {("Orbitron", 700), ("Orbitron", 900), ("Inter", 400), ("Inter", 600)}
-    for licence in ("OFL-Orbitron.txt", "OFL-Inter.txt"):
-        assert "SIL Open Font License" in (FONT_DIR / licence).read_text(encoding="utf-8")
+def test_head_links_the_versioned_fonts_stylesheet():
+    head = neon_theme.head_html()
+    assert re.search(r'<link rel="stylesheet" href="/neon-assets/fonts/fonts\.css\?v=[0-9a-f]{12}">', head)
+    assert "@font-face" not in neon_theme.build_css()
 
 
 def test_reduced_motion_stops_every_animation():

@@ -20,3 +20,6 @@ tests/fixtures/benchmark_report.csv
 # Généré au démarrage par init_lexicons() si absent (make update-lexicons pour forcer la mise à jour)
 lexicons_embeddings.npy
 benchmarks/private/
+# Polices d'origine (Fontsource 5.3.1), intégrées en base64 dans assets/fonts/fonts.css
+# par scripts/embed_fonts.py : jamais suivies par git (quota de stockage du Space).
+assets/fonts/src/

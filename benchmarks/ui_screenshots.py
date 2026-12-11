@@ -2,21 +2,33 @@
 
 Lance l'application Gradio dans ce processus, la pilote avec Playwright
 (Chromium headless) et écrit les captures dans benchmarks/private/ui/ (non
-suivi par git) : accueil, case cochée, CV analysé, onglet de recherche,
-résultats, en clair et en sombre, sur ordinateur et sur mobile.
+suivi par git), sur ordinateur (1280 px) et sur mobile (390 px), à chaque
+étape : accueil, case cochée, analyse en cours, CV analysé, recherche,
+résultats, feedback en cours, feedback.
+
+Thème unique (« Grille néon ») : la page doit être identique en mode clair et
+en mode sombre ; l'accueil est capturé dans les deux modes, animations
+arrêtées, et comparé pixel à pixel (écart affiché).
+
+Contrôles affichés à la fin (code de sortie 1 si l'un échoue) :
+- aucune requête du navigateur vers un autre domaine que l'application
+  (polices auto-hébergées, RGPD), et aucune balise tierce dans la page servie ;
+- avec `prefers-reduced-motion: reduce`, aucune animation en cours ;
+- aucun appel réel aux sources d'offres pendant un rejeu.
 
 CV déposé : la fixture synthétique tests/fixtures/synth_ai_engineer_genai.pdf
-(données fictives). Aucun appel à Claude (métier reconnu).
+(données fictives). Aucun appel à Claude : critères IA désactivés, feedback
+rejoué (SAMPLE_FEEDBACK_MD, rendu réel du flux 4c sur cette fixture).
 
-Offres : les réponses des sources sont enregistrées au premier passage dans
-benchmarks/private/ui/offers_replay.json, puis rejouées : les passages suivants
-ne font aucun appel à Adzuna ni à France Travail. Le premier passage compte ses
-appels Adzuna dans le compteur du service (call_quota), comme une recherche de
-l'interface.
+Offres : rejouées depuis benchmarks/private/ui/offers_replay.json, sans aucun
+appel aux sources (une requête absente du fichier renvoie une liste vide et
+est signalée). `--record` complète le fichier par des appels réels (comptés par
+call_quota pour Adzuna) ; `--live` n'utilise pas le fichier.
 
 Usage :
-    .venv/bin/python benchmarks/ui_screenshots.py            # rejoue si possible
-    .venv/bin/python benchmarks/ui_screenshots.py --live     # sans rejeu
+    .venv/bin/python benchmarks/ui_screenshots.py            # rejeu seul
+    .venv/bin/python benchmarks/ui_screenshots.py --record   # complète le rejeu
+    .venv/bin/python benchmarks/ui_screenshots.py --live     # appels réels
 """
 
 from __future__ import annotations
@@ -25,7 +37,10 @@ import argparse
 import json
 import sys
 import time
+import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "benchmarks" / "private" / "ui"
@@ -35,32 +50,92 @@ CV_PDF = ROOT / "tests" / "fixtures" / "synth_ai_engineer_genai.pdf"
 # intitulé », saisie d'une étiquette, bouton de suggestion, intitulés non interrogés.
 CV_NO_TITLE = ROOT / "tests" / "fixtures" / "sample_cvs" / "synth_fr_infirmier.pdf"
 PORT = 7861
+LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 
 sys.path.insert(0, str(ROOT))
 
+# Rendu réel du feedback vérifié (lot 4c, recette sur la fixture synthétique).
+SAMPLE_FEEDBACK_MD = """\
+### ✅ 1. POINTS FORTS
+
+- Ton projet ATS CV Scorer combine recherche sémantique, LLM et API FastAPI, ce qui correspond \
+directement au cœur technique du poste. _(projet)_
+
+### ⚠️ 2. POINTS À AMÉLIORER
+
+- La section Profil mentionne la recherche sémantique et les LLM, mais les projets sont présentés \
+après sans lien explicite avec les missions de l'offre. Placer les projets avant la formation \
+renforcerait immédiatement la lisibilité pour ce recruteur.
+
+**🎯 À acquérir (hors CV)**
+
+- « évaluation » : absent du CV ; « ragas » : absent du CV ; « production » : absent du CV → \
+Réalise un projet qui mesure la qualité d'un pipeline RAG avec RAGAS (pertinence, fidélité, \
+latence) et déploie-le dans un environnement conteneurisé.
+
+### 📌 3. CONSEIL PRIORITAIRE
+
+Le projet documentaire est l'élément le plus proche d'un pipeline RAG du poste, mais sa \
+description efface ce lien. Reformuler pour le mettre en avant est le gain le plus rapide.
+
+_Mots-clés de l'offre : « rag » : absent du CV ; « pipelines » : absent du CV_
+
+- **Avant :** « Assistant documentaire — recherche sémantique / Recherche sémantique avec \
+embeddings bge-m3 sur une base documentaire »
+- **Après :** « Assistant documentaire — recherche sémantique sur base documentaire / Embeddings \
+bge-m3 sur base documentaire »
+- ✓ _Vérifié automatiquement : n'ajoute aucun terme, chiffre ou outil absent de la ligne d'origine._
+"""
+
 
 class ReplayProvider:
-    """Wraps a provider: answers from the replay file, else asks the real one
-    and records its answer (unless --live)."""
+    """Wraps a provider: answers from the replay file. Calls the real one only
+    with --record (missing entries) or --live (always)."""
 
-    def __init__(self, provider, store: dict, live: bool):
+    def __init__(self, provider, store: dict, mode: str, report: dict):
         self._provider = provider
         self._store = store
-        self._live = live
+        self._mode = mode
+        self._report = report
         self.name = provider.name
 
     def __getattr__(self, item):
         return getattr(self._provider, item)
 
+    def check_availability(self):
+        if self._mode == "replay":
+            return True, 0.0
+        return self._provider.check_availability()
+
     def fetch(self, query, location=None, distance=None, max_results=30):
         from src.core.schemas import JobListing
 
         key = f"{self.name}|{query}|{location!r}|{distance}|{max_results}"
-        if not self._live and key in self._store:
+        if self._mode != "live" and key in self._store:
             return [JobListing(**item) for item in self._store[key]]
+        if self._mode == "replay":
+            self._report["missing"].append(key)
+            return []
+        self._report["real_calls"] += 1
         listings = self._provider.fetch(query, location=location, distance=distance, max_results=max_results)
         self._store[key] = [listing.model_dump() for listing in listings]
         return listings
+
+
+class ReplayFeedback:
+    """Stands in for ClaudeFeedback: the same stages, a recorded result."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def iter_feedback(self, *args, **kwargs):
+        from src.services.claude_feedback import FeedbackProgress
+
+        yield FeedbackProgress("drafting")
+        time.sleep(1.0)
+        yield FeedbackProgress("verifying")
+        time.sleep(3.0)
+        yield FeedbackProgress("done", result=SimpleNamespace(markdown=SAMPLE_FEEDBACK_MD))
 
 
 def _wait_idle(page, timeout_s: float = 60.0) -> None:
@@ -75,31 +150,43 @@ def _wait_idle(page, timeout_s: float = 60.0) -> None:
 
 def _shot(page, name: str, full_page: bool = True) -> Path:
     path = OUT / f"{name}.png"
-    page.screenshot(path=str(path), full_page=full_page)
+    page.screenshot(path=str(path), full_page=full_page, animations="allow")
     print(path)
     return path
 
 
-def _analyse_and_search(page, prefix: str) -> None:
+def _full_flow(page, prefix: str) -> None:
     _shot(page, f"{prefix}01_accueil")
     page.get_by_label("J'accepte ce traitement").check()
-    time.sleep(0.6)
+    time.sleep(0.8)
     _shot(page, f"{prefix}02_case_cochee", full_page=False)
     page.locator(".cv-upload input[type=file]").set_input_files(str(CV_PDF))
     page.locator("#pipeline-accordion").wait_for(timeout=30_000)
     time.sleep(3)
-    _shot(page, f"{prefix}03a_analyse_en_cours", full_page=False)
+    page.locator("#pipeline-accordion").evaluate("e => e.scrollIntoView({block: 'start'})")
+    _shot(page, f"{prefix}03_analyse_en_cours", full_page=False)
     page.get_by_text("Corriger le secteur / métier").wait_for(timeout=90_000)
     _wait_idle(page)
-    _shot(page, f"{prefix}03_cv_analyse")
+    _shot(page, f"{prefix}04_cv_analyse")
     page.get_by_role("tab", name="🔍 Recherche d'offres").click()
     time.sleep(0.8)
-    _shot(page, f"{prefix}04_recherche", full_page=False)
+    _shot(page, f"{prefix}05_recherche", full_page=False)
     page.get_by_role("button", name="🔍 Rechercher des offres").click()
     page.locator(".search-summary").wait_for(timeout=120_000)
     _wait_idle(page)
-    _shot(page, f"{prefix}05_resultats", full_page=False)
-    _shot(page, f"{prefix}05_resultats_page")
+    page.locator(".search-summary").evaluate("e => e.scrollIntoView({block: 'start'})")
+    _shot(page, f"{prefix}06_resultats", full_page=False)
+    _shot(page, f"{prefix}06_resultats_page")
+    page.get_by_role("button", name="🔎 Analyser cette offre").first.click()
+    page.get_by_text("Vérification des suggestions").first.wait_for(timeout=30_000)
+    page.locator(".job-slot").first.evaluate("e => e.scrollIntoView({block: 'start'})")
+    _shot(page, f"{prefix}07_feedback_en_cours", full_page=False)
+    page.get_by_text("CONSEIL PRIORITAIRE").first.wait_for(timeout=30_000)
+    _wait_idle(page)
+    page.locator(".job-slot").first.evaluate("e => e.scrollIntoView({block: 'start'})")
+    _shot(page, f"{prefix}08_feedback", full_page=False)
+    page.locator(".job-slot").first.screenshot(path=str(OUT / f"{prefix}08_feedback_carte.png"))
+    print(OUT / f"{prefix}08_feedback_carte.png")
 
 
 def _no_title_flow(page, prefix: str) -> None:
@@ -115,6 +202,7 @@ def _no_title_flow(page, prefix: str) -> None:
     box.press("Enter")
     page.keyboard.press("Escape")
     page.get_by_role("button", name="✨ Proposer des intitulés équivalents").wait_for(timeout=10_000)
+    _wait_idle(page)
     _shot(page, f"{prefix}02_intitule_saisi", full_page=False)
     page.get_by_role("button", name="✨ Proposer des intitulés équivalents").click()
     _wait_idle(page)
@@ -124,49 +212,133 @@ def _no_title_flow(page, prefix: str) -> None:
     _shot(page, f"{prefix}03_resultats", full_page=False)
 
 
-def main() -> None:
+def _open(browser, viewport: dict, query: str = "", third_party: list | None = None, **context):
+    page = browser.new_page(viewport=viewport, device_scale_factor=1, locale="fr-FR", **context)
+    if third_party is not None:
+        def _check(request):
+            host = urlparse(request.url).hostname
+            if request.url.startswith(("http://", "https://", "ws://", "wss://")) and host not in LOCAL_HOSTS:
+                third_party.append(request.url)
+        page.on("request", _check)
+    page.goto(f"http://127.0.0.1:{PORT}/{query}")
+    page.get_by_text("ATS CV Scorer").first.wait_for(timeout=60_000)
+    _wait_idle(page)
+    page.evaluate("document.fonts.ready")
+    return page
+
+
+def _pixel_diff(a: Path, b: Path) -> float:
+    """Share of differing pixels between two captures (animations stopped)."""
+    from PIL import Image, ImageChops
+
+    img_a, img_b = Image.open(a).convert("RGB"), Image.open(b).convert("RGB")
+    if img_a.size != img_b.size:
+        return 1.0
+    diff = ImageChops.difference(img_a, img_b).convert("L").point(lambda v: 255 if v > 24 else 0)
+    if diff.getbbox() is None:
+        return 0.0
+    w, h = diff.size
+    return sum(1 for v in diff.getdata() if v) / (w * h)
+
+
+def _reduced_motion_running(browser) -> list[str]:
+    """Animations still running with prefers-reduced-motion: reduce."""
+    page = _open(browser, {"width": 1280, "height": 900}, reduced_motion="reduce")
+    page.get_by_label("J'accepte ce traitement").check()
+    time.sleep(0.5)
+    running = page.evaluate(
+        "() => document.getAnimations().filter(a => a.playState === 'running')"
+        ".map(a => (a.animationName || a.constructor.name) + ' @ ' + "
+        "(a.effect && a.effect.target ? (a.effect.target.className || a.effect.target.tagName) : '?'))"
+    )
+    page.close()
+    return running
+
+
+def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--live", action="store_true", help="appels réels, sans rejeu")
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument("--record", action="store_true", help="complète le rejeu par des appels réels")
+    group.add_argument("--live", action="store_true", help="appels réels, sans rejeu")
     args = ap.parse_args()
+    mode = "live" if args.live else "record" if args.record else "replay"
     OUT.mkdir(parents=True, exist_ok=True)
 
     import app as ui
     from src.services.job_providers.orchestrator import JobSearchOrchestrator
+    from src.ui.self_hosted import app_kwargs, third_party_resources
 
     store = json.loads(REPLAY.read_text()) if REPLAY.exists() else {}
+    report = {"missing": [], "real_calls": 0}
     real = ui._orchestrator
     ui._orchestrator = JobSearchOrchestrator(
-        providers=[ReplayProvider(p, store, args.live) for p in real.providers]
+        providers=[ReplayProvider(p, store, mode, report) for p in real.providers]
     )
-    ui.demo.queue().launch(server_port=PORT, prevent_thread_lock=True, quiet=True, show_api=False)
+    # No call to Claude: no AI criteria, recorded feedback.
+    ui._generate_ai_criteria = lambda *_args, **_kwargs: None
+    ui.ClaudeFeedback = ReplayFeedback
+    ui.demo.queue().launch(
+        server_port=PORT, prevent_thread_lock=True, quiet=True, show_api=False, app_kwargs=app_kwargs()
+    )
 
     from playwright.sync_api import sync_playwright
 
+    third_party: list[str] = []
+    failures: list[str] = []
     try:
+        html = urllib.request.urlopen(f"http://127.0.0.1:{PORT}/").read().decode("utf-8")
+        tags = third_party_resources(html) + [
+            m for m in ("fonts.googleapis.com", "fonts.gstatic.com", "cdnjs.cloudflare.com") if m in html
+        ]
+        if tags:
+            failures.append(f"balises tierces dans la page : {tags}")
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
-            for prefix, viewport, query in (
-                ("desktop_", {"width": 1280, "height": 900}, ""),
-                ("desktop_sombre_", {"width": 1280, "height": 900}, "?__theme=dark"),
-                ("mobile_", {"width": 390, "height": 844}, ""),
+            for prefix, viewport in (
+                ("desktop_", {"width": 1280, "height": 900}),
+                ("mobile_", {"width": 390, "height": 844}),
             ):
-                page = browser.new_page(viewport=viewport, device_scale_factor=1, locale="fr-FR")
-                page.goto(f"http://127.0.0.1:{PORT}/{query}")
-                page.get_by_text("ATS CV Scorer").first.wait_for(timeout=60_000)
-                _wait_idle(page)
-                _analyse_and_search(page, prefix)
+                page = _open(browser, viewport, third_party=third_party)
+                _full_flow(page, prefix)
                 page.close()
+            # Same look whatever the browser or Gradio colour mode.
+            for name, query, scheme in (("clair", "?__theme=light", "light"), ("sombre", "?__theme=dark", "dark")):
+                page = _open(browser, {"width": 1280, "height": 900}, query, third_party, color_scheme=scheme)
+                path = OUT / f"theme_{name}_accueil.png"
+                # Animations stopped: both captures comparable pixel by pixel.
+                page.screenshot(path=str(path), full_page=True, animations="disabled")
+                print(path)
+                page.close()
+            share = _pixel_diff(OUT / "theme_clair_accueil.png", OUT / "theme_sombre_accueil.png")
+            print(f"écart clair / sombre : {share:.3%}")
+            if share > 0.002:
+                failures.append(f"apparence différente en mode sombre ({share:.2%} des pixels)")
+            running = _reduced_motion_running(browser)
+            if running:
+                failures.append(f"animations actives malgré prefers-reduced-motion : {running}")
             if CV_NO_TITLE.exists():
-                page = browser.new_page(viewport={"width": 1280, "height": 900}, locale="fr-FR")
-                page.goto(f"http://127.0.0.1:{PORT}/")
-                page.get_by_text("ATS CV Scorer").first.wait_for(timeout=60_000)
+                page = _open(browser, {"width": 1280, "height": 900}, third_party=third_party)
                 _no_title_flow(page, "sans_intitule_")
                 page.close()
             browser.close()
     finally:
-        REPLAY.write_text(json.dumps(store, ensure_ascii=False))
+        if mode != "replay":
+            REPLAY.write_text(json.dumps(store, ensure_ascii=False))
         ui.demo.close()
+
+    hosts = sorted({urlparse(u).hostname for u in third_party})
+    print(f"requêtes tierces du navigateur : {len(third_party)} {hosts if hosts else ''}")
+    if third_party:
+        failures.append(f"requêtes vers des domaines tiers : {hosts}")
+    print(f"appels réels aux sources d'offres : {report['real_calls']} (mode {mode})")
+    if report["missing"]:
+        print(f"requêtes absentes du rejeu (liste vide renvoyée) : {len(report['missing'])}")
+        for key in report["missing"]:
+            print(f"  - {key.split('|')[0]}")
+    for failure in failures:
+        print(f"ÉCHEC : {failure}")
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

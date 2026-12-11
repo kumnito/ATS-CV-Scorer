@@ -16,7 +16,7 @@ feedback IA Claude. Déployé sur Hugging Face Spaces.
 | Feedback IA | Anthropic Claude `claude-sonnet-4-6` · prompt sectoriel · réponse FR |
 | Recherche d'offres | Adzuna (`ADZUNA_ID`/`ADZUNA_API_KEY`) · Jooble (désactivée par défaut) · France Travail OAuth2 |
 | API REST | FastAPI v0.3.0 (`src/api/server.py`) — `/score`, `/find-jobs`, `/health` — **local uniquement, non déployée sur le Space** |
-| UI | Gradio 4.44 (`app.py`) — 2 onglets, thème Tech Dashboard custom |
+| UI | Gradio 4.44 (`app.py`) — 2 onglets, thème « Grille néon » (`src/ui/neon_theme.py`), polices auto-hébergées |
 
 ## Structure
 
@@ -78,9 +78,18 @@ src/
                              log « type + fichier:ligne », sorties de repli, message générique
     search_summary.py      — barre de synthèse des résultats (offres · fortes · partielles, pastille par intitulé)
     cv_overview.py         — vue d'ensemble : score pour le métier, mots-clés du métier, durées, état de lecture
+    neon_theme.py / .css   — thème « Grille néon » : jetons, gr.themes.Base (clair = sombre), CSS, @font-face,
+                             en-tête animé, étiquettes d'étape, anneau du score ; CONTRAST_PAIRS (testés)
+    self_hosted.py         — middleware ASGI : sert assets/ sous /neon-assets/ (liste fixe), retire de la page
+                             Gradio la préconnexion Google Fonts et le script cdnjs (servi en local)
     pipeline_diagram.py    — schéma pipeline animé (HTML/CSS/SVG) + BRIDGE_JS
                              get_pipeline_html() rendu unique · get_stage_signal() canal JS
 app.py                     — UI Gradio (point d'entrée HF Spaces)
+assets/
+  fonts/                   — Orbitron 500/700/900, Inter 400/500/600 (woff2, Fontsource 5.3.1) + OFL-*.txt
+  vendor/                  — iframeResizer.contentWindow.min.js 4.3.1 (MIT), que Gradio chargeait depuis cdnjs
+docs/design/
+  reference_grille_neon.html — maquette de référence du thème (validée le 2026-12-10)
 .github/workflows/
   keep-alive.yml           — cron 6h : ping HTTP du Space (anti mise en veille 48h)
 tests/
@@ -105,7 +114,7 @@ benchmarks/
   measure_query_expansion.py — lot 5 étape 1 : prototype d'élargissement, apport par intitulé
   calibrate_title_threshold.py — seuil intitulé → profil (tests/fixtures/title_calibration.json)
   recette_query_expansion.py — lot 5 étape 2 : adaptatif vs toujours, quota Adzuna dédié (--quota-file)
-  ui_screenshots.py        — captures Playwright de l'UI (clair, sombre, mobile, CV sans intitulé) →
+  ui_screenshots.py        — captures Playwright de l'UI (ordinateur, mobile, clair = sombre, CV sans intitulé) →
                              benchmarks/private/ui/ ; offres rejouées depuis offers_replay.json
 ```
 
@@ -117,15 +126,28 @@ benchmarks/
 - **Textes visibles courts** : 1 phrase pour une accroche, 2 lignes au plus pour une aide ; le détail va dans un accordéon.
 - **Pas de jargon technique** dans les textes destinés à l'utilisateur (ni « API », « quota », « parseur », « sémantique »…).
 - **Hiérarchie** : titre, sous-titre, contenu ; l'important en évidence (nombres, statuts), le secondaire en petit et en gris (`--app-text-secondary`).
-- **Système de titres** (CSS « Système de titres » dans `app.py`), sans exception :
-  - **Niveau 1** : nom de l'application, une seule fois (`#hero`, 28 px, gras).
-  - **Niveau 2** : titre de section (« Vos données », « Vue d'ensemble », « Actions prioritaires », « Parcours », « Compétences repérées », « Critères du métier ») : `##` en Markdown ou `<h2 class="section-title">` en HTML, 18 px demi-gras, **casse de phrase, sans emoji**. Jamais `###` ni `#` ailleurs (la CSS ramène h3 au niveau 2 par sécurité).
-  - **Niveau 3** : étiquette dans une carte (« MÉTIER DÉTECTÉ », « OBLIGATOIRES », libellés des cartes de chiffres, catégories de compétences) : `.section-label` (ou `.metric-label`, `.criteria-section-title`), 11 px gras, **capitales** par CSS (écrire le texte en casse de phrase), gris secondaire, sans emoji.
+- **Système de titres** (CSS « Système de titres » dans `src/ui/neon_theme.css`), sans exception. Le texte s'écrit toujours en casse de phrase : les capitales viennent du CSS.
+  - **Niveau 1** : l'accroche de l'en-tête (`.neon-hero h1`, Orbitron 700, 44 px, 28 px sur mobile), une seule fois. Le nom de l'application est le logo (`.neon-logo`), pas un titre.
+  - **Étiquette d'étape** : `step_label(n, texte)` → « 01 · Déposer », « 02 · Résultat » (onglet 1), « 03 · Rechercher », « 04 · Offres » (onglet 2) ; Orbitron 13 px, capitales, cyan. Une par étape.
+  - **Niveau 2** : titre de section (« Vos données », « Actions prioritaires », « Parcours », « Compétences repérées », « Critères du métier ») : `##` en Markdown ou `<h2 class="section-title">` en HTML, Orbitron 700 14 px, capitales, espacement 0,16 em, **sans emoji**. Jamais `###` ni `#` ailleurs (la CSS ramène h3 au niveau 2 par sécurité ; seul le feedback Claude garde ses `###`, en cyan 12 px).
+  - **Niveau 3** : étiquette dans une carte (« Métier détecté », « Obligatoires », libellés des cartes de chiffres, catégories de compétences) : `.section-label` (ou `.metric-label`, `.criteria-section-title`), Inter 12 px, capitales, espacement 0,14 em, `#8FB3C2`, sans emoji.
   - **Emoji** : jamais dans un titre ni une étiquette. Admis : un en tête d'onglet ou de bouton (« 🔍 Rechercher des offres »), les marqueurs d'état en début de ligne (✓, ⚠️, 🔒, ✏️) et les pictogrammes de contenu (📍 lieu).
-- **Un seul score principal par écran** : le « score pour ce métier » (`cv_overview.job_score`, total des critères) ; la qualité de rédaction (`ProfileStrength`) n'apparaît qu'en secondaire. Une seule mesure des mots-clés, en clair : « 2 mots-clés du métier sur 14 ». Durées accordées (« 1 an », « 8 ans »), jamais « an(s) » ni « (s) ».
+- **Un seul score principal par écran** : le « score pour ce métier » (`cv_overview.job_score`, total des critères), dans l'anneau (`score_ring_html`, orange sous 50) ; la qualité de rédaction (`ProfileStrength`) n'apparaît qu'en secondaire. Une seule mesure des mots-clés, en clair : « 2 mots-clés du métier sur 14 ». Durées accordées (« 1 an », « 8 ans »), jamais « an(s) » ni « (s) ».
 - **États désactivés visibles et expliqués en une phrase** (dépôt verrouillé → « Cochez la case… » ; recherche sans intitulé → « Ajoutez au moins un intitulé… »).
-- **Couleurs** : celles des badges existants (indigo `--app-badge-*`, correspondance `#22c55e` / `#f59e0b` et leurs teintes de texte `--match-strong-text` / `--match-partial-text`) ; contraste ≥ 4,5:1 (le gris « subdued » du thème clair, slate-400, n'y arrive pas : `--app-text-secondary` = slate-500) ; lisible sur mobile (390 px).
-- **Vérification visuelle obligatoire** avant de rendre compte d'un changement d'UI : `.venv/bin/python benchmarks/ui_screenshots.py` (Playwright, Chromium headless, `make install-dev` puis `python -m playwright install chromium`), regarder chaque capture de `benchmarks/private/ui/` (non suivi) et la confronter à ces règles. Le premier passage interroge les sources (≈ 5 appels Adzuna, comptés par `call_quota`) puis rejoue `offers_replay.json` ; `--live` pour des appels réels. Polices emoji absentes de WSL : `~/.local/share/fonts/NotoColorEmoji.ttf`.
+- **Couleurs** : uniquement les jetons du thème « Grille néon » (ci-dessous) : cyan = accent, état atteint, correspondance forte ; orange = alerte, critère manquant, correspondance partielle. Plus de vert, de rouge ni d'indigo, ni de couleur de marque d'un fournisseur (`source_color` n'est plus affichée). Contraste ≥ 4,5:1 pour chaque couple, petits libellés compris : tout nouveau couple texte / fond s'ajoute à `CONTRAST_PAIRS` (`neon_theme.py`, vérifié par `tests/test_neon_theme.py`). Lisible sur mobile (390 px), une seule colonne.
+- **Vérification visuelle obligatoire** avant de rendre compte d'un changement d'UI : `.venv/bin/python benchmarks/ui_screenshots.py` (Playwright, Chromium headless, `make install-dev` puis `python -m playwright install chromium`), regarder chaque capture de `benchmarks/private/ui/` (non suivi) et la confronter à ces règles et à la maquette. Captures `desktop_` (1280 px) et `mobile_` (390 px) de chaque étape : `01_accueil`, `02_case_cochee`, `03_analyse_en_cours`, `04_cv_analyse`, `05_recherche`, `06_resultats` (+ `_page`), `07_feedback_en_cours`, `08_feedback` (+ `_carte`) ; `theme_clair_accueil` / `theme_sombre_accueil` ; `sans_intitule_*`. Par défaut, **rejeu seul** de `offers_replay.json` : aucun appel aux sources (une requête absente renvoie une liste vide et est signalée), aucun appel à Claude (critères IA coupés, feedback rejoué) ; `--record` complète le rejeu (appels Adzuna comptés par `call_quota`), `--live` sans rejeu. Le script échoue (code 1) si le navigateur contacte un domaine tiers, si la page servie contient une balise tierce, si clair et sombre diffèrent, ou si une animation tourne en `prefers-reduced-motion`. Polices emoji absentes de WSL : `~/.local/share/fonts/NotoColorEmoji.ttf`.
+
+### Thème « Grille néon »
+
+Maquette : `docs/design/reference_grille_neon.html` (sa balise Google Fonts ne sert qu'à l'ouvrir seule : l'application n'en a pas). Code : `src/ui/neon_theme.py` (jetons, thème, fragments HTML) et `src/ui/neon_theme.css`.
+
+- **Jetons** : fond `#05070D` ; texte `#D8F6FF` ; titres `#F2FDFF` ; secondaires `#8FB3C2` (petits libellés), `#A8CBD8` (sous-titre), `#B9D8E3` (panneau secondaire) ; accent cyan `#3DF2FF` (lueur `rgba(61,242,255,…)`) ; alerte orange `#FF9F43`, texte `#FFB877`. Panneaux : fond `rgba(5,12,22,0.88)`, bordure `rgba(61,242,255,0.55)` (blocs principaux : `.neon-panel.panel-main`, carte du score, barre de synthèse) ou `0.25` (secondaires : `.neon-panel`, cartes `.block.neon-card`, cartes d'offres), rayon 6 px, lueur `0 0 22px rgba(61,242,255,0.18)` + `inset`. Bouton principal fond `#3DF2FF`, texte `#05070D` ; boutons secondaires en contour cyan.
+- **Typographie** : Orbitron (500/700/900) pour les titres, étiquettes et chiffres clés, en capitales avec espacement ; Inter (400/500/600) pour le texte courant.
+- **Une seule apparence** : `build_theme()` donne à chaque variable `_dark` la valeur claire ; aucune règle `.dark` dans le CSS. Ne jamais réintroduire de couleur qui dépend du mode.
+- **Polices auto-hébergées (RGPD)** : woff2 dans `assets/fonts/` (licence OFL jointe), `@font-face` générés par `font_face_css()`, servis par `self_hosted.SelfHostedAssets` sous `/neon-assets/` (cache d'un an). Jamais `gr.themes.GoogleFont` ni `@import` (le thème `Base` charge par défaut Source Sans Pro et IBM Plex Mono depuis Google : `font` et `font_mono` sont redéfinis). Gradio 4.44 contacte aussi des tiers de lui-même : préconnexion `fonts.googleapis.com` / `fonts.gstatic.com` et script iframe-resizer sur cdnjs (retirés ou servis en local par le middleware, passé par `demo.launch(app_kwargs=self_hosted_app_kwargs())`), et, sur un Space ouvert directement (`*.hf.space`), un mini-en-tête Hugging Face qui charge Google Fonts et appelle huggingface.co (coupé par `demo.space_id = None`). Toute montée de version de Gradio : relancer `tests/test_self_hosted.py` et le contrôle réseau des captures.
+- **Animations** (CSS seul, `transform` / `opacity` uniquement, rendues par le compositeur, fluides sur mobile ; testé) : sol quadrillé en perspective sous l'en-tête et ligne d'horizon (limités à l'en-tête), traînées de lumière sur les bords de la zone de dépôt (ouverte seulement), anneau en pointillés autour du score, pulsation orange de la carte « Mots-clés du métier » quand le critère manque (`keyword_alert`) — seule la lueur pulse, jamais l'opacité du texte (contraste).
+- **`prefers-reduced-motion: reduce`** : toutes les animations et transitions s'arrêtent (`animation: none !important`), les connecteurs du schéma s'affichent tracés. Toute nouvelle animation doit s'arrêter par cette règle.
+- **CSS et Gradio 4.44** : chaque règle du CSS personnalisé est recopiée avec le préfixe `gradio-app .gradio-container.gradio-container-4-44-0 .contain` ; **dans un `@media`, seule la copie préfixée est gardée** : n'y viser que des éléments de la page (jamais `.gradio-container`, `body`, `html`). `@supports`, `@container` et `@layer` sont ignorés. Les `elem_classes` sont posées sur le bloc **et** sur son `.prose` interne : viser `.block.ma-classe`.
 
 ## Conventions
 
@@ -178,7 +200,7 @@ PDF
 
 - `overall_score = (35 × sémantique + 40 × mots-clés) / 75` (0-100). La structure n'en fait plus partie : `breakdown.structure_completeness` reste calculé (API, rapport qualité) mais ne pèse pas.
 - Sémantique : offre encodée par morceaux de 254 tokens (moyenne), CV sur sa **première fenêtre** (`_CV_MAX_CHUNKS = 1`). Mesuré : moyenner les morceaux du CV, ou prendre leur max, dégrade la validation.
-- Repères calibrés dans `semantic_scorer.py` : `MATCH_SCORE_MIN = 28.5` (filtre `job_matcher._MIN_SCORE_THRESHOLD`, orange) et `MATCH_SCORE_GOOD = 33.5` — source unique. Cartes d'offres : badge « Correspondance forte » (≥ 33,5) / « Correspondance partielle » (≥ 28,5) + score en petit sans « /100 » avec infobulle (`src/ui/match_badge.py`). **Échelle distincte du score qualité du CV** (70/50) : ne pas réutiliser `_score_color_hex` pour les offres.
+- Repères calibrés dans `semantic_scorer.py` : `MATCH_SCORE_MIN = 28.5` (filtre `job_matcher._MIN_SCORE_THRESHOLD`, orange) et `MATCH_SCORE_GOOD = 33.5` — source unique. Cartes d'offres : badge « Correspondance forte » (≥ 33,5) / « Correspondance partielle » (≥ 28,5) + score en petit sans « /100 » avec infobulle (`src/ui/match_badge.py`). Badge forte en cyan, partielle en orange. **Échelle distincte du score du CV** (75/50, `cv_overview.score_level`) : ne pas réutiliser ses seuils pour les offres.
 - Mots génériques d'annonce (`_JOB_AD_STOP_WORDS`, exclus des mots-clés de l'offre, donc du score **et** du feedback) : en 4c, ajout de compétences, projets, outils, jour, travailler, capacité, quotidien(ne). **Pas « environnement »** (fait baisser l'AUC de calibration). AUC overall 0,956 / 0,916 → 0,961 / 0,920 (calibration / réservoir), seuils inchangés.
 - Toute modification du score se mesure avant/après avec `benchmarks/measure_scoring.py --fr-set <label>` (+ `--src-root` d'un worktree pour l'avant, `--compare`, `--cost`). Données dans `benchmarks/private/` (jamais committées), vérité terrain par code ROME dans `tests/fixtures/corpus_labels.json`. Seuils à recalibrer si la formule change.
 
@@ -259,7 +281,7 @@ Le LLM ne juge plus lui-même si une suggestion est fidèle au CV : un vérifica
 - **Titres de section sans accents** : `_match_section_name` compare sans accents (`fold`). Avant, « COMPETENCES » n'était pas reconnu, et la liste de compétences était lue comme un projet (synth_reconversion_fr).
 - **CV en deux colonnes** : chaque colonne reprend sa propre dernière section. Une colonne droite qui ne commence pas par un titre est `unknown`, au lieu d'hériter de la dernière section de la colonne gauche.
 - **Puces et symboles des polices standard (ReportLab, Helvetica)** : « • » est écrit au code WinAnsi 127, lu `(cid:127)` ; « → », « ⇒ », « ≤ »… passent en police Symbol, et « ✓ », « ★ », « ▪ » en ZapfDingbats, que pdfminer décode avec StandardEncoding (« → » lu « fi »). Réparé à l'extraction (`src/core/pdf_glyphs.py`, `_repair_page_chars` dans `cv_transformer`), seulement pour les polices non incorporées. Les fixtures générées utilisent toujours « - ». Filet à l'affichage du feedback : `(cid:N)` et glyphes privés retirés de « Avant ».
-- **Variables CSS Gradio dark mode** : utiliser `--body-text-color(-subdued)`, `--background-fill-primary/secondary`, `--border-color-primary`. Les noms comme `--color-text-primary` n'existent pas dans cette version.
+- **Variables CSS Gradio** : `--body-text-color(-subdued)`, `--background-fill-primary/secondary`, `--border-color-primary` existent ; `--color-text-primary` n'existe pas dans cette version. Depuis le thème « Grille néon », elles ont la même valeur en clair et en sombre (`build_theme`) : préférer les variables `--neon-*` de `neon_theme.css`.
 
 ## État actuel
 
@@ -284,10 +306,12 @@ Le LLM ne juge plus lui-même si une suggestion est fidèle au CV : un vérifica
 | **Lot 4d** — réparation des citations des points forts | `STRENGTH_UNSUPPORTED` retire des points forts justes mais mal cités (7 feedbacks sur 14 avec un seul point fort en recette 2). Réparation déterministe : ajouter aux lignes citées celles du même poste ou projet qui contiennent le mot-clé | Faible à moyen — dans `_clean_report`, re-mesurer avec la recette |
 | Masquage avant Vision (RGPD) | Vision envoie la page 1 entière (nom, coordonnées, photo) sans masquage : désactivée et documentée en attendant. Rectangles blancs sur les zones e-mail / tél. / URL / nom (`pdfplumber`) et sur `page.images`, 150 dpi | Moyen — 1 j |
 | Pas de profil `data_engineer` | « Data Engineer » est rapproché de `data_scientist` (similarité 0,81, au-dessus du seuil 0,72) : ses étiquettes proposent « scientifique des données », « ingénieur data science » (calibration du lot 5, `tests/fixtures/title_calibration.json`). Même lot détection que les deux lignes ci-dessus ; « Chargé de mission RSE » → `charge_mission_rh` (0,81) aussi | Moyen — profil `data_engineer` (alias, mots-clés FR/EN, critères), relancer `benchmarks/calibrate_title_threshold.py` et `benchmark_sectoriel` |
-| **Lot interface** — action prioritaire du critère le plus faible | « Actions prioritaires » (`ProfileStrength`) ignore le critère du métier le plus faible (ex. « Mots-clés du métier » 0/10) ; la carte de la vue d'ensemble correspondante pourrait passer en orange quand le critère est en alerte | Faible — `_format_quality_report` + `cv_overview`, captures `ui_screenshots.py` |
+| **Lot interface** — action prioritaire du critère le plus faible | « Actions prioritaires » (`ProfileStrength`) ignore le critère du métier le plus faible (ex. « Mots-clés du métier » 0/10). La carte de la vue d'ensemble passe déjà en orange (`keyword_alert`, thème « Grille néon ») ; reste l'action correspondante | Faible — `_format_quality_report`, captures `ui_screenshots.py` |
 | **Lot interface** — durées sous un an | « 1 an » affiché pour une formation de 5 mois (frise) : afficher les mois sous un an (« 5 mois ») | Faible — `years_label` (`cv_overview`) et `_years` (`cv_quality_scorer`), à partir des mois quand ils sont connus |
 | **Lot interface** — correction du métier | « Corriger le secteur / métier » : liste vide sans indication ; afficher « Choisir un autre métier » (placeholder) | Faible — `sector_override_dropdown` dans `app.py` |
-| **Lot interface** — mobile | Onglets empilés (Gradio) ; étiquettes d'intitulés une par ligne dans le champ multisélection : à compacter | Faible à moyen — CSS `.tab-nav` et `.title-chips` sous 640 px, captures mobiles |
+| **Lot interface** — mobile | Onglets sur une ligne depuis le thème « Grille néon » ; reste : étiquettes d'intitulés une par ligne dans le champ multisélection, à compacter | Faible — CSS `.title-chips` sous 640 px, captures mobiles |
+| Feedback Claude : emoji dans les titres | `render_markdown` écrit « ### ✅ 1. POINTS FORTS » (emoji dans un titre, contraire au système de titres) ; le thème les affiche en cyan 12 px | Faible — `claude_feedback.render_markdown` + tests du rendu |
+| Polices binaires et dépôt HF | Les `.woff2` d'`assets/fonts/` sont des binaires : le hook du Space peut refuser le push comme pour `.npy` (non vérifié). Si refusé : les suivre en Xet/LFS sur la branche `hf-deploy` ou les envoyer avec `huggingface_hub` | Faible — au prochain déploiement |
 | `NormalizedCV.sector` inutilisé | Ne sert plus aux requêtes (lu dans les anciens postes, sous-chaînes : « mode » dans « model ») ; reste dans le schéma et l'API | Faible — retirer `_extract_sector` et le champ |
 | Noms collés sur texte sans ponctuation | Corpus `hf_*` : « dianadawa » (nom collé, inconnu de `header.name`) reste dans une ligne d'expérience envoyée à Claude. Les PDF réels gardent casse et ponctuation | Faible — limite documentée dans l'encart |
 | France Travail absent de `/find-jobs` API | Orchestrateur API : Adzuna + Jooble seulement | Faible — ajouter `FranceTravailProvider` à `_orchestrator` dans `server.py` |

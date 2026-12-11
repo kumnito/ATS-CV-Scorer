@@ -57,6 +57,15 @@ def keyword_coverage(criteria_results) -> tuple[int, int] | None:
     return None
 
 
+def keyword_alert(criteria_results) -> bool:
+    """True when the job keywords criterion is not met: its overview card
+    turns orange (alert) and suggests working on it first."""
+    for r in criteria_results or []:
+        if r.criterion_id == KEYWORDS_CRITERION and r.expected:
+            return r.score < 100
+    return False
+
+
 def reading_status(extraction_method: str, word_count: int) -> tuple[bool, str]:
     """(read well, message): how the PDF was read, without technical terms.
 

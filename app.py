@@ -48,6 +48,8 @@ from src.services.title_expansion import (
 )
 from src.core.sector_registry import ALL_PROFILES, PROFILE_BY_SECTOR, SECTOR_DISPLAY_NAMES
 from src.ui.match_badge import match_score_html
+from src.ui.neon_theme import build_css, build_theme, header_html, score_ring_html, step_label
+from src.ui.self_hosted import app_kwargs as self_hosted_app_kwargs
 from src.ui.pipeline_diagram import BRIDGE_JS, get_pipeline_html, get_stage_signal
 from src.ui.privacy_notice import (
     CONSENT_LABEL,
@@ -58,7 +60,9 @@ from src.ui.privacy_notice import (
     UPLOAD_LOCKED_MD,
 )
 from src.ui.cv_overview import (
+    FAIR_SCORE,
     job_score,
+    keyword_alert,
     keyword_coverage,
     reading_status,
     score_level,
@@ -147,478 +151,10 @@ _DEMO_LIMIT_MD = (
     "[📦 Voir le projet sur GitHub](https://github.com/kumnito/ATS-CV-Scorer)"
 )
 
-# ── Thème & CSS — Tech Dashboard ─────────────────────────────────────────────
-
-THEME = gr.themes.Base(
-    primary_hue=gr.themes.colors.indigo,
-    secondary_hue=gr.themes.colors.slate,
-    neutral_hue=gr.themes.colors.slate,
-    font=gr.themes.GoogleFont("Inter"),
-    # gr.themes.Base (4.44.0) only wraps font_mono in a list when it's a str —
-    # a bare GoogleFont object hits `for fontfam in font_mono` on a non-iterable.
-    font_mono=[gr.themes.GoogleFont("JetBrains Mono")],
-)
-
-# Palette propre à l'app — basée sur les variables CSS natives du thème Gradio
-# (--body-text-color, --background-fill-*, --border-color-*), qui basculent
-# automatiquement entre light et dark mode. Aucune couleur de texte/fond n'est
-# hardcodée en hex, sauf les accents indigo (lisibles sur les deux fonds) et
-# les paires bg/texte des badges, qui ont un correctif .dark dédié.
-CUSTOM_CSS = """
-.gradio-container {
-    --app-border: var(--border-color-primary);
-    --app-card-bg: var(--background-fill-primary);
-    /* slate-500 : contraste 4,7:1 sur blanc (le gris « subdued » du thème,
-       slate-400, n'atteint que 2,6:1) */
-    --app-text-secondary: #64748b;
-    --app-badge-bg: #eef2ff;
-    --app-badge-text: #4338ca;
-    /* Teintes des badges de correspondance (match_badge : #22c55e / #f59e0b),
-       assombries pour le texte : contraste ≥ 4,5:1 sur fond clair */
-    --match-strong-text: #15803d;
-    --match-partial-text: #b45309;
-    background: var(--background-fill-secondary);
-}
-
-.dark .gradio-container {
-    --app-text-secondary: var(--body-text-color-subdued);
-    --app-badge-bg: #312e81;
-    --app-badge-text: #c7d2fe;
-    --match-strong-text: #4ade80;
-    --match-partial-text: #fbbf24;
-}
-
-/* Cards résultats */
-.result-card, .metric-card {
-    border: 0.5px solid var(--app-border);
-    border-radius: 12px;
-    padding: 1.25rem;
-    background: var(--app-card-bg);
-    color: var(--body-text-color);
-}
-
-/* Grille de métriques (4 cards horizontales) */
-.metrics-grid {
-    display: flex;
-    gap: 12px;
-    flex-wrap: wrap;
-    margin-bottom: 1rem;
-}
-.metric-card {
-    flex: 1;
-    min-width: 150px;
-}
-.metric-label {
-    font-size: 12px;
-    color: var(--app-text-secondary);
-    margin-bottom: 6px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-}
-.metric-value {
-    font-size: 28px;
-    font-weight: 600;
-    line-height: 1.2;
-    color: var(--body-text-color);
-}
-.metric-sub {
-    font-size: 12px;
-    color: var(--app-text-secondary);
-    margin-top: 2px;
-}
-
-/* Onglets — accent indigo sur l'onglet actif */
-.tab-nav button.selected, div[role="tablist"] button.selected {
-    border-bottom: 2px solid #6366f1 !important;
-    color: #6366f1 !important;
-    font-weight: 600;
-}
-
-/* Bouton "Analyser" — style outline discret */
-/* Action secondaire : contour, texte indigo (cliquable, jamais grisé) */
-.analyze-outline {
-    background: transparent !important;
-    border: 1px solid var(--app-border) !important;
-    color: var(--app-badge-text) !important;
-}
-.analyze-outline:hover {
-    border-color: #6366f1 !important;
-    color: #6366f1 !important;
-}
-
-/* Action principale de l'étape : un seul bouton plein par onglet */
-.primary-cta {
-    background: #4f46e5 !important;
-    border-color: #4f46e5 !important;
-    color: #ffffff !important;
-}
-.primary-cta:hover { background: #4338ca !important; }
-.primary-cta:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
-
-/* Zone d'upload du CV */
-.cv-upload .wrap {
-    border: 1.5px dashed var(--app-border) !important;
-    border-radius: 12px;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
-}
-.cv-upload .wrap:hover {
-    border-color: #6366f1 !important;
-    background-color: var(--app-badge-bg);
-}
-
-/* Dépôt verrouillé tant que la case n'est pas cochée : grisé, sans survol */
-.cv-upload-locked {
-    opacity: 0.5;
-    pointer-events: none;
-}
-.upload-hint {
-    background: var(--block-background-fill) !important;
-    padding: 2px 12px 8px !important;
-}
-.upload-hint p {
-    font-size: 13px !important;
-    color: var(--app-text-secondary) !important;
-    margin: 0 !important;
-}
-/* La zone de dépôt occupe toute la largeur du bloc */
-.cv-upload button,
-.cv-upload .wrap {
-    width: 100% !important;
-}
-
-/* Accroche */
-#hero h1 { margin-bottom: 0.15rem; }
-#hero p {
-    font-size: 1.05rem;
-    color: var(--app-text-secondary);
-    margin-top: 0;
-}
-
-/* Encart « Vos données » : premier niveau */
-
-#privacy-notice ul { margin: 0; }
-#privacy-notice li { font-size: 14px; margin: 0.15rem 0; }
-
-/* Intitulés recherchés : pas de bouton « tout effacer », la croix de
-   chaque étiquette suffit */
-.title-chips .remove-all { display: none !important; }
-
-/* Barre de synthèse des résultats */
-.search-summary {
-    border: 0.5px solid var(--app-border);
-    border-radius: 12px;
-    padding: 0.9rem 1.1rem;
-    background: var(--app-card-bg);
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-}
-.summary-counts {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.3rem 0.5rem;
-    font-size: 15px;
-    color: var(--body-text-color);
-}
-.summary-counts b { font-size: 1.5rem; font-weight: 700; }
-.summary-sep { color: var(--app-text-secondary); }
-.summary-strong b { color: var(--match-strong-text); }
-.summary-partial b { color: var(--match-partial-text); }
-.summary-titles { display: flex; flex-wrap: wrap; gap: 6px; }
-.title-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    padding: 3px 10px;
-    border-radius: 999px;
-    background: var(--app-badge-bg);
-    color: var(--app-badge-text);
-}
-.title-pill b { font-weight: 700; }
-.title-pill.skipped {
-    background: transparent;
-    color: var(--app-text-secondary);
-    border: 1px dashed var(--app-border);
-    cursor: help;
-}
-.summary-meta { font-size: 12px; color: var(--app-text-secondary); }
-@media (max-width: 480px) {
-    .summary-sep { display: none; }
-    .summary-counts { gap: 0 0.9rem; }
-}
-
-/* Intitulés recherchés — étiquettes de la liste à choix multiples */
-.title-chips .token {
-    background: var(--app-badge-bg) !important;
-    color: var(--app-badge-text) !important;
-    border-color: transparent !important;
-    border-radius: 8px !important;
-    font-weight: 500;
-}
-
-/* Badges génériques */
-.skill-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 11px;
-    padding: 3px 8px;
-    border-radius: 8px;
-    background: var(--app-badge-bg);
-    color: var(--app-badge-text);
-    margin: 2px;
-}
-.extraction-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    font-weight: 500;
-    padding: 4px 10px;
-    border-radius: 8px;
-    margin-bottom: 0.75rem;
-}
-.source-pill {
-    display: inline-flex;
-    align-items: center;
-    font-size: 10px;
-    font-weight: 600;
-    padding: 2px 8px;
-    border-radius: 6px;
-    margin-left: 8px;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    vertical-align: middle;
-}
-
-/* Sector detection card */
-.sector-card {
-    border: 1px solid var(--app-border);
-    border-radius: 12px;
-    padding: 1rem 1.25rem;
-    background: var(--app-card-bg);
-    color: var(--body-text-color);
-    margin-bottom: 0.75rem;
-}
-.sector-card-title {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--body-text-color);
-}
-.sector-card-sub {
-    font-size: 13px;
-    color: var(--app-text-secondary);
-    margin-top: 4px;
-}
-.sector-alternatives {
-    font-size: 12px;
-    color: var(--app-text-secondary);
-    margin-top: 6px;
-}
-
-/* Criteria evaluation rows */
-.criteria-container {
-    border: 1px solid var(--app-border);
-    border-radius: 12px;
-    padding: 1rem 1.25rem;
-    background: var(--app-card-bg);
-    color: var(--body-text-color);
-}
-.criteria-section { margin-bottom: 1rem; }
-.criteria-section:last-of-type { margin-bottom: 0; }
-.criteria-section-title {
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--app-text-secondary);
-    margin-bottom: 8px;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--app-border);
-}
-.criterion-row {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 8px 0;
-    border-bottom: 0.5px solid var(--app-border);
-    color: var(--body-text-color);
-}
-.criterion-row:last-child { border-bottom: none; }
-.criterion-icon { font-size: 13px; margin-top: 2px; flex-shrink: 0; }
-.criterion-body { flex: 1; min-width: 0; }
-.criterion-label { font-size: 13px; font-weight: 500; color: var(--body-text-color); }
-.criterion-evidence { font-size: 11px; color: var(--app-text-secondary); margin-top: 2px; }
-.criterion-score { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.criterion-bar {
-    width: 72px;
-    height: 5px;
-    background: var(--app-border);
-    border-radius: 3px;
-    overflow: hidden;
-}
-.criterion-fill { height: 100%; border-radius: 3px; }
-.criterion-pts {
-    font-size: 11px;
-    font-weight: 600;
-    white-space: nowrap;
-    color: var(--body-text-color);
-    min-width: 46px;
-    text-align: right;
-}
-.criteria-footer {
-    margin-top: 10px;
-    padding-top: 8px;
-    border-top: 1px solid var(--app-border);
-    font-size: 13px;
-    text-align: right;
-    color: var(--body-text-color);
-}
-
-/* Timeline carrière */
-.timeline-entry {
-    display: flex;
-    gap: 12px;
-    padding: 10px 0;
-    border-bottom: 0.5px solid var(--app-border);
-    color: var(--body-text-color);
-}
-.timeline-entry:last-child {
-    border-bottom: none;
-}
-.timeline-dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    margin-top: 4px;
-    flex-shrink: 0;
-}
-.timeline-title {
-    font-weight: 500;
-    color: var(--body-text-color);
-}
-.timeline-meta {
-    font-size: 12px;
-    color: var(--app-text-secondary);
-}
-.timeline-badge {
-    font-size: 11px;
-    padding: 2px 8px;
-    border-radius: 8px;
-    background: var(--app-badge-bg);
-    color: var(--app-badge-text);
-    align-self: center;
-    white-space: nowrap;
-}
-
-/* ── Système de titres (Règles d'interface, CLAUDE.md) ──────────────────
-   Niveau 1 : nom de l'application, une seule fois (#hero h1).
-   Niveau 2 : titre de section, `##` en Markdown ou h2.section-title en HTML :
-              18 px, demi-gras, casse de phrase, sans emoji.
-   Niveau 3 : étiquette dans une carte (.section-label et équivalents) :
-              11 px, gras, capitales, gris secondaire.                       */
-#hero h1 { font-size: 1.75rem !important; font-weight: 700 !important; }
-.gradio-container .prose h2,
-.gradio-container .prose h3,
-.section-title {
-    font-size: 1.125rem !important;
-    font-weight: 600 !important;
-    line-height: 1.35 !important;
-    margin: 0 0 0.6rem !important;
-    color: var(--body-text-color) !important;
-    text-transform: none !important;
-    letter-spacing: 0 !important;
-}
-.section-label,
-.metric-label,
-.criteria-section-title,
-.quality-section-header {
-    font-size: 11px !important;
-    font-weight: 700 !important;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--app-text-secondary) !important;
-    margin-bottom: 6px;
-}
-
-/* Vue d'ensemble : lecture du CV, score principal, score secondaire */
-.reading-status { font-size: 14px; font-weight: 600; margin-bottom: 0.9rem; }
-.reading-status.ok { color: var(--match-strong-text); }
-.reading-status.warn { color: var(--match-partial-text); font-weight: 500; }
-.overview-explain { font-size: 13px; color: var(--body-text-color); }
-.overview-secondary { font-size: 12px; color: var(--app-text-secondary); margin-top: 4px; }
-
-/* Zone de dépôt : un texte d'appel centré, hauteur réduite */
-.cv-upload button .wrap {
-    font-size: 0 !important;
-    display: flex !important;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-}
-.cv-upload button .wrap .or { display: none !important; }
-.cv-upload button .wrap::after,
-.cv-upload .empty::after {
-    content: "Glissez votre CV (PDF) ici ou cliquez pour le choisir";
-    font-size: 15px;
-    font-weight: 500;
-    color: var(--body-text-color);
-    text-align: center;
-    padding: 0 1rem;
-}
-.cv-upload .icon-wrap,
-.cv-upload .empty .icon {
-    width: 28px !important;
-    height: 28px !important;
-}
-.cv-upload .empty {
-    display: flex !important;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-}
-/* Même hauteur réduite, verrouillée ou non (140 px au lieu de 240) */
-.cv-upload .empty,
-.cv-upload button.center {
-    height: 140px !important;
-    min-height: 140px !important;
-}
-.cv-upload { height: auto !important; min-height: 0 !important; }
-
-/* Carte d'offre : contenu à gauche, action secondaire à droite */
-.job-slot {
-    border: 0.5px solid var(--app-border) !important;
-    border-radius: 12px !important;
-    background: var(--app-card-bg) !important;
-    margin-bottom: 0.75rem;
-    overflow: hidden;
-}
-.job-slot-row {
-    align-items: center !important;
-    padding: 1rem 1.25rem !important;
-    gap: 1rem !important;
-    background: var(--app-card-bg) !important;
-}
-.job-slot-card, .job-slot-action { background: transparent !important; }
-.job-slot-action { align-self: center !important; }
-.job-slot-feedback { padding: 0 1.25rem 1rem !important; background: var(--app-card-bg) !important; }
-.job-card { display: flex; gap: 1rem; align-items: flex-start; }
-.job-slot-card { flex: 1 1 auto !important; min-width: 0 !important; }
-/* Mobile : badge au-dessus du titre, bouton sous la carte, pleine largeur */
-@media (max-width: 640px) {
-    .job-slot-row { flex-direction: column !important; align-items: stretch !important; }
-    .job-slot-action { width: 100% !important; }
-    .job-card { flex-direction: column; gap: 0.5rem; }
-    /* Le score principal avant le profil et les compétences */
-    .overview-col { order: -1; }
-}
-"""
+# ── Thème « Grille néon » (src/ui/neon_theme.py, neon_theme.css) ─────────────
+# Une seule apparence, en mode clair comme en sombre ; polices auto-hébergées.
+THEME = build_theme()
+CUSTOM_CSS = build_css()
 
 
 # ── Phase C — Sector detection UI ────────────────────────────────────────────
@@ -653,22 +189,23 @@ def _format_sector_detection_html(
 
     is_generic = sector_result.profile_id == "non_detecte"
 
+    # Cyan: reliable or set by the user; orange: to check.
     if is_forced:
-        badge = '<span class="skill-badge" style="background:#eef2ff;color:#4338ca">✏️ Corrigé</span>'
+        badge = '<span class="chip">✏️ Corrigé</span>'
     elif ai_badge:
-        badge = '<span class="skill-badge" style="background:#fef3c7;color:#92400e">🤖 Critères IA</span>'
+        badge = '<span class="chip">Critères IA</span>'
     elif is_generic:
-        badge = '<span class="skill-badge" style="background:#fee2e2;color:#991b1b">⚠️ Non identifié</span>'
+        badge = '<span class="chip chip-orange">⚠️ Non identifié</span>'
     else:
         if sector_result.confidence >= 0.7:
-            bg, txt, label = "#dcfce7", "#166534", "Fiable"
+            tone, label = "chip", "Fiable"
         elif sector_result.confidence >= 0.4:
-            bg, txt, label = "#fef3c7", "#92400e", "Probable"
+            tone, label = "chip chip-orange", "Probable"
         else:
-            bg, txt, label = "#fee2e2", "#991b1b", "Incertain"
+            tone, label = "chip chip-orange", "Incertain"
         # Pas de pourcentage : la confiance de détection du métier serait lue
         # à tort comme un score d'adéquation CV/offre.
-        badge = f'<span class="skill-badge" style="background:{bg};color:{txt}">{label}</span>'
+        badge = f'<span class="{tone}">{label}</span>'
 
 
     alts_html = ""
@@ -686,7 +223,7 @@ def _format_sector_detection_html(
     hint_html = ""
     if is_generic:
         hint_html = (
-            '<div class="sector-alternatives" style="margin-top:6px">'
+            '<div class="sector-alternatives">'
             "Utilisez le menu ci-dessous pour préciser votre métier et obtenir des critères adaptés."
             "</div>"
         )
@@ -694,7 +231,7 @@ def _format_sector_detection_html(
     return (
         '<div class="sector-card">'
         '<div class="section-label">Métier détecté</div>'
-        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">'
+        '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'
         f'<span class="sector-card-title">{sector_result.job_title}</span>'
         f"{badge}"
         "</div>"
@@ -713,13 +250,14 @@ def _format_criteria_html(criteria_results: list) -> str:
     optional = [r for r in criteria_results if not r.required]
 
     def _row(r: "CriterionResult") -> str:
+        # State markers: met (cyan), required and missing (orange),
+        # recommended and missing (light orange).
         if r.score == 100:
-            icon = "✅"
+            icon, tone = "✓", "ok"
         elif r.required:
-            icon = "❌"
+            icon, tone = "✕", "ko"
         else:
-            icon = "⚠️"
-        bar_color = "#22c55e" if r.score == 100 else ("#ef4444" if r.required else "#f59e0b")
+            icon, tone = "!", "warn"
         ev_html = (
             f'<div class="criterion-evidence">{" · ".join(r.evidence)}</div>'
             if r.evidence
@@ -727,14 +265,14 @@ def _format_criteria_html(criteria_results: list) -> str:
         )
         return (
             '<div class="criterion-row">'
-            f'<span class="criterion-icon">{icon}</span>'
+            f'<span class="criterion-icon {tone}">{icon}</span>'
             '<div class="criterion-body">'
             f'<div class="criterion-label">{r.label}</div>'
             f"{ev_html}"
             "</div>"
             '<div class="criterion-score">'
             '<div class="criterion-bar">'
-            f'<div class="criterion-fill" style="width:{r.score}%;background:{bar_color}"></div>'
+            f'<div class="criterion-fill" style="width:{r.score}%"></div>'
             "</div>"
             f'<span class="criterion-pts">{int(r.weighted_score)}/{r.weight} pts</span>'
             "</div>"
@@ -826,36 +364,13 @@ def _generate_ai_criteria(job_title: str) -> list | None:
         return None
 
 
-def _score_color(score: float) -> str:
-    return "🟢" if score >= 70 else ("🟡" if score >= 45 else "🔴")
-
-
-def _score_color_hex(score: float) -> str:
-    if score >= 70:
-        return "#22c55e"
-    if score >= 50:
-        return "#f59e0b"
-    return "#ef4444"
-
-
-def _progress_bar_html(label: str, value: int, color: str = "#6366f1", max_val: int = 100) -> str:
-    pct = max(0, min(100, round(value / max_val * 100)))
+def _metric_card(label: str, value: str, sub: str, alert: bool = False, value_class: str = "") -> str:
+    card = "metric-card alert" if alert else "metric-card"
+    value_cls = f"metric-value {value_class}".strip()
     return (
-        '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">'
-        f'<span style="width:80px;font-size:12px;color:var(--app-text-secondary)">{label}</span>'
-        '<div style="flex:1;height:6px;background:var(--app-border);border-radius:3px">'
-        f'<div style="width:{pct}%;height:100%;background:{color};border-radius:3px"></div>'
-        "</div>"
-        f'<span style="font-size:12px;font-weight:500;width:32px;text-align:right">{value}</span>'
-        "</div>"
-    )
-
-
-def _metric_card(label: str, value: str, sub: str) -> str:
-    return (
-        '<div class="metric-card">'
+        f'<div class="{card}">'
         f'<div class="metric-label">{label}</div>'
-        f'<div class="metric-value">{value}</div>'
+        f'<div class="{value_cls}">{value}</div>'
         f'<div class="metric-sub">{sub}</div>'
         "</div>"
     )
@@ -864,24 +379,18 @@ def _metric_card(label: str, value: str, sub: str) -> str:
 def _source_card_html(provider_name: str, status: tuple[bool, float] | None) -> str:
     label, sub = _PROVIDER_LABELS[provider_name]
     if status is None:
-        icon, color, text = "⏳", "#f59e0b", "Vérification…"
+        icon, tone, text = "…", "status-warn", "Vérification"
     else:
         available, latency_ms = status
         if available:
             # Adzuna is not called to check (each call counts against its quota).
             text = f"Disponible · {latency_ms:.0f} ms" if latency_ms else "Disponible"
-            icon, color = "✅", "#22c55e"
+            icon, tone = "✓", "status-ok"
         elif provider_name == "adzuna" and _adzuna_quota_reached():
-            icon, color, text = "⏸️", "#f59e0b", "Quota du jour atteint"
+            icon, tone, text = "⏸", "status-warn", "Quota du jour atteint"
         else:
-            icon, color, text = "❌", "#ef4444", "Indisponible"
-    return (
-        '<div class="metric-card">'
-        f'<div class="metric-label">{label}</div>'
-        f'<div class="metric-value" style="font-size:15px;color:{color}">{icon} {text}</div>'
-        f'<div class="metric-sub">{sub}</div>'
-        "</div>"
-    )
+            icon, tone, text = "✕", "status-warn", "Indisponible"
+    return _metric_card(label, f"{icon} {text}", sub, value_class=tone)
 
 
 def _format_sources_html(status_map: dict[str, tuple[bool, float]] | None) -> str:
@@ -897,20 +406,6 @@ def _adzuna_quota_reached() -> bool:
 def on_load_check_providers():
     status_map = _orchestrator.check_all_availability()
     return _format_sources_html(status_map), status_map
-
-
-def _extraction_badge_html(report: CVQualityReport) -> str:
-    m, c = report.extraction_method, report.extraction_confidence
-    if m == "pdfplumber":
-        bg, color, label = "#dcfce7", "#16a34a", "✅ Extraction native"
-    elif m == "ocr":
-        bg, color, label = "#fef3c7", "#b45309", "⚠️ Extraction OCR"
-    else:
-        bg, color, label = "#e0e7ff", "#4338ca", "🤖 Extraction Vision IA"
-    return (
-        f'<span class="extraction-badge" style="background:{bg};color:{color}">'
-        f"{label} · confiance {c:.0%}</span>"
-    )
 
 
 def _skill_badge(skill: str) -> str:
@@ -969,8 +464,9 @@ def _format_metrics_html(
     criteria_results: list | None = None,
     job_label: str | None = None,
 ) -> str:
-    """Overview: how the CV was read, one main score (for the job), the job
-    keywords, experience; the writing-quality score in small grey text."""
+    """Overview: how the CV was read, the main score (for the job) in a ring,
+    the layout, the job keywords (orange card when that criterion fails) and
+    the experience; the writing-quality score in small grey text."""
     ats = report.ats_readability
     ps = report.profile_strength
     criteria = criteria_results if criteria_results is not None else report.criteria_results
@@ -982,21 +478,28 @@ def _format_metrics_html(
         else f'<div class="reading-status warn">⚠️ {read_text}</div>'
     )
 
-    one_column = ats.layout == "single_column"
-    cards = [
-        _metric_card(
-            "Mise en page",
-            "1 colonne" if one_column else "2 colonnes",
-            "lue sans difficulté" if one_column else "lecture parfois difficile",
-        ),
-    ]
+    cards = []
     score = job_score(criteria)
     if score is not None:
-        cards.append(_metric_card("Score pour ce métier", f"{score}/100", score_level(score)))
+        level = score_level(score)
+        sub = f"{job_label} · {level}" if job_label else level
+        cards.append(score_ring_html(score, "Score pour ce métier", sub, alert=score < FAIR_SCORE))
+    one_column = ats.layout == "single_column"
+    cards.append(_metric_card(
+        "Mise en page",
+        "1 colonne" if one_column else "2 colonnes",
+        "lue sans difficulté" if one_column else "lecture parfois difficile",
+    ))
     coverage = keyword_coverage(criteria)
     if coverage is not None:
         found, expected = coverage
-        cards.append(_metric_card("Mots-clés du métier", f"{found} sur {expected}", "trouvés dans votre CV"))
+        alert = keyword_alert(criteria)
+        cards.append(_metric_card(
+            "Mots-clés du métier",
+            f"{found} sur {expected}",
+            "à travailler en priorité" if alert else "trouvés dans votre CV",
+            alert=alert,
+        ))
     cards.append(_metric_card(
         "Expérience",
         years_label(report.total_experience_years),
@@ -1015,61 +518,21 @@ def _format_metrics_html(
         f"chiffres, dates) : {ps.score}/100.</div>"
     )
     return (
-        '<div class="result-card" style="margin-bottom:0">'
-        '<h2 class="section-title">Vue d\'ensemble</h2>'
+        '<div class="overview">'
+        + step_label(2, "Résultat")
         + reading_html
-        + f'<div class="metrics-grid">{"".join(cards)}</div>'
+        + f'<div class="overview-grid">{"".join(cards)}</div>'
         + "".join(notes)
         + "</div>"
     )
 
 
-def _format_ats_section(cv: NormalizedCV, report: CVQualityReport) -> str:
-    ats = report.ats_readability
-    ps = report.profile_strength
-
-    sections_str = " · ".join(ats.sections_found) if ats.sections_found else "—"
-    readable_label = (
-        "✅ Oui" if ats.is_machine_readable
-        else f"⚠️ Non ({cv.word_count} mots < 150)"
-    )
-    level_emoji = {"Solide": "🟢", "Correct": "🟡", "À renforcer": "🔴"}.get(ps.level, "")
-
-    def _row(label: str, value: str) -> str:
-        return (
-            '<div style="display:flex;justify-content:space-between;'
-            'align-items:baseline;padding:5px 0;'
-            'border-bottom:0.5px solid var(--app-border);font-size:13px">'
-            f'<span style="color:var(--app-text-secondary)">{label}</span>'
-            f"<span>{value}</span>"
-            "</div>"
-        )
-
-    rows = [
-        _row("Format", ats.layout_label),
-        _row("Sections trouvées", f"✅ {sections_str}"),
-    ]
-    if ats.sections_missing:
-        rows.append(_row("Sections manquantes", f'❌ {" · ".join(ats.sections_missing)}'))
-    rows.append(_row("Lisibilité machine", readable_label))
-
-    bar = _progress_bar_html(
-        f"{level_emoji} {ps.level}", ps.score, color=_score_color_hex(ps.score)
-    )
-    return (
-        '<div class="result-card" style="margin-bottom:0">'
-        '<div class="quality-section-header">Compatibilité ATS</div>'
-        + "".join(rows)
-        + f'<div style="margin-top:12px">{bar}</div>'
-        + "</div>"
-    )
-
-
-def _timeline_entry_html(dot_color: str, title: str, meta: str, badge: str = "") -> str:
+def _timeline_entry_html(kind: str, title: str, meta: str, badge: str = "") -> str:
+    """One entry of the timeline; kind: "exp" (job), "edu" (training), "gap"."""
     badge_html = f'<span class="timeline-badge">{badge}</span>' if badge else ""
     return (
         '<div class="timeline-entry">'
-        f'<div class="timeline-dot" style="background:{dot_color}"></div>'
+        f'<div class="timeline-dot {kind}"></div>'
         '<div style="flex:1">'
         f'<div class="timeline-title">{title}</div>'
         f'<div class="timeline-meta">{meta}</div>'
@@ -1102,7 +565,7 @@ def _format_timeline(cv: NormalizedCV, report: CVQualityReport) -> str:
         )
         s_year = int(e.date_start.split("-")[0]) if e.date_start else 0
         s_month = int(e.date_start.split("-")[1]) if e.date_start and "-" in e.date_start else 1
-        events.append((s_year, s_month, _timeline_entry_html("#22c55e", title, period, badge)))
+        events.append((s_year, s_month, _timeline_entry_html("exp", title, period, badge)))
 
     for e in cv.education:
         title = " — ".join(p for p in [e.degree, e.school] if p) or "Formation (intitulé non lu)"
@@ -1112,17 +575,17 @@ def _format_timeline(cv: NormalizedCV, report: CVQualityReport) -> str:
         )
         s_year = int(e.date_start.split("-")[0]) if e.date_start else 0
         s_month = int(e.date_start.split("-")[1]) if e.date_start and "-" in e.date_start else 1
-        events.append((s_year, s_month, _timeline_entry_html("#6366f1", title, period, badge)))
+        events.append((s_year, s_month, _timeline_entry_html("edu", title, period, badge)))
 
     events.sort(key=lambda x: (x[0], x[1]), reverse=True)
     entries_html = [html for _, _, html in events]
 
     for gap in report.career_gaps:
         entries_html.append(
-            _timeline_entry_html("#f59e0b", "⚠️ Période sans activité détectée", gap)
+            _timeline_entry_html("gap", "⚠️ Période sans activité détectée", gap)
         )
 
-    return "\n".join(header_lines) + "\n\n" + "".join(entries_html)
+    return "\n".join(header_lines) + '\n\n<div class="timeline">' + "".join(entries_html) + "</div>"
 
 
 def _format_profile_summary(parsed_cv, normalized_cv: NormalizedCV) -> str:
@@ -1494,11 +957,10 @@ def _empty_job_slots() -> list:
 
 
 def _source_pill_html(job) -> str:
+    # Theme colours only: the providers' brand colours fail the contrast
+    # on the dark background.
     label = _PROVIDER_LABELS.get(job.source, (job.source, ""))[0]
-    return (
-        f'<span class="source-pill" style="background:{job.source_color}1a;'
-        f'color:{job.source_color}">{label}</span>'
-    )
+    return f'<span class="source-pill">{label}</span>'
 
 
 def _format_job_card(rank: int, match) -> str:
@@ -1523,8 +985,8 @@ def _format_job_card(rank: int, match) -> str:
         '<div class="job-card">'
         f"{match_score_html(score)}"
         '<div style="flex:1">'
-        f'<div style="font-weight:600;margin-bottom:4px">#{rank} — {job.title}{_source_pill_html(job)}</div>'
-        f'<div style="font-size:13px;color:var(--app-text-secondary);margin-bottom:6px">{" · ".join(meta)}</div>'
+        f'<div class="job-title"><span class="job-rank">#{rank}</span> {job.title}{_source_pill_html(job)}</div>'
+        f'<div class="job-meta">{" · ".join(meta)}</div>'
         f'<a href="{job.url}" target="_blank">Voir l\'offre complète ↗</a>'
         "</div>"
         "</div>"
@@ -1632,6 +1094,12 @@ def on_suggest_titles(titles):
     return gr.update(choices=merged, value=merged), plan.equivalents
 
 
+def _offers_summary_html(result, location: str) -> str:
+    """Step 4 label + summary bar; nothing without offers."""
+    summary = search_summary_html(result, location, MAX_JOB_RESULTS)
+    return step_label(4, "Offres") + summary if summary else ""
+
+
 @safe_handler(lambda *args, **kwargs: _search_reset_outputs(UNEXPECTED_ERROR_MD))
 def on_search(parsed_cv, region, titles, cv_embedding, active_providers, consent,
               suggested_equivalents=None):
@@ -1678,7 +1146,7 @@ def on_search(parsed_cv, region, titles, cv_embedding, active_providers, consent
     outputs = [
         status,
         matches,
-        search_summary_html(result, location, MAX_JOB_RESULTS),
+        _offers_summary_html(result, location),
         gr.update(value=_SOURCE_FILTER_ALL, visible=show_filters),
         gr.update(value=False, visible=show_filters),
     ]
@@ -1778,12 +1246,8 @@ with gr.Blocks(
     # one hour, so no file stays more than two hours.
     delete_cache=(3600, 3600),
 ) as demo:
-    gr.Markdown(
-        "# ATS CV Scorer\n"
-        "Vérifiez comment les logiciels de recrutement lisent votre CV, "
-        "puis trouvez les offres qui vous correspondent.",
-        elem_id="hero",
-    )
+    # Header: logo, tagline (the only h1), animated grid floor (decorative).
+    gr.HTML(header_html(), elem_id="neon-header")
 
     parsed_cv_state = gr.State(None)
     normalized_cv_state = gr.State(None)
@@ -1804,19 +1268,25 @@ with gr.Blocks(
         # ── Onglet 1 : Analyse du CV ──────────────────────────────────────────
         with gr.Tab("📋 Analyse du CV"):
             # Step 1, one action: read what happens to the data, accept, drop the PDF.
-            gr.Markdown(PRIVACY_SUMMARY_MD, elem_id="privacy-notice")
-            with gr.Accordion(PRIVACY_DETAILS_LABEL, open=False):
-                gr.Markdown(PRIVACY_DETAILS_MD)
-            with gr.Group(elem_id="upload-block"):
-                consent_checkbox = gr.Checkbox(label=CONSENT_LABEL, value=False, container=True)
-                upload_hint_md = gr.Markdown(f"🔒 {UPLOAD_LOCKED_MD}", elem_classes=["upload-hint"])
-                cv_input = gr.File(
-                    label=_CV_INPUT_LABEL,
-                    file_types=[".pdf"],
-                    height=150,
-                    elem_classes=["cv-upload", "cv-upload-locked"],
-                    interactive=False,  # unlocked by consent_checkbox
-                )
+            with gr.Row(equal_height=False, elem_id="upload-row"):
+                with gr.Column(scale=7, min_width=320, elem_classes=["neon-panel", "panel-main"]):
+                    gr.HTML(step_label(1, "Déposer"), elem_classes=["step-block"])
+                    consent_checkbox = gr.Checkbox(
+                        label=CONSENT_LABEL, value=False, container=False, elem_id="consent-box",
+                    )
+                    upload_hint_md = gr.Markdown(f"🔒 {UPLOAD_LOCKED_MD}", elem_classes=["upload-hint"])
+                    cv_input = gr.File(
+                        label=_CV_INPUT_LABEL,
+                        file_types=[".pdf"],
+                        height=170,
+                        elem_classes=["cv-upload", "cv-upload-locked"],
+                        interactive=False,  # unlocked by consent_checkbox
+                    )
+                # On mobile, this panel comes first (CSS): read before consenting.
+                with gr.Column(scale=5, min_width=300, elem_id="privacy-col", elem_classes=["neon-panel"]):
+                    gr.Markdown(PRIVACY_SUMMARY_MD, elem_id="privacy-notice")
+                    with gr.Accordion(PRIVACY_DETAILS_LABEL, open=False, elem_classes=["privacy-details"]):
+                        gr.Markdown(PRIVACY_DETAILS_MD)
             # Shown during the analysis, folded into one line once it is done.
             with gr.Accordion(
                 _PIPELINE_RUNNING_LABEL, open=True, visible=False, elem_id="pipeline-accordion",
@@ -1831,20 +1301,14 @@ with gr.Blocks(
                 visible=False,
             )
             # Results: hidden until a CV is dropped (no empty space under the zone).
+            # Step 2: the main score first, full width, then the details.
             with gr.Column(visible=False) as results_column:
-                with gr.Row():
-                    with gr.Column(scale=1):
-                        profile_md = gr.Markdown()
-                        skills_html = gr.HTML()
-                    with gr.Column(scale=3, elem_classes=["overview-col"]):
-                        metrics_html = gr.HTML()
-                        quality_md = gr.Markdown()
-                        timeline_md = gr.Markdown()
-
-                # Phase C — Profil détecté + critères adaptatifs
-                with gr.Row():
-                    with gr.Column(scale=1):
-                        sector_detection_html = gr.HTML()
+                metrics_html = gr.HTML(elem_classes=["step-block"])
+                with gr.Row(equal_height=False):
+                    with gr.Column(scale=1, min_width=300):
+                        profile_md = gr.Markdown(elem_classes=["neon-card"])
+                        # Phase C — Profil détecté + correction
+                        sector_detection_html = gr.HTML(elem_classes=["step-block"])
                         sector_override_dropdown = gr.Dropdown(
                             choices=_SECTOR_DROPDOWN_CHOICES,
                             label="Corriger le secteur / métier",
@@ -1853,71 +1317,76 @@ with gr.Blocks(
                             interactive=True,
                             visible=False,  # shown once the CV is analysed
                         )
-                    with gr.Column(scale=2):
-                        sector_criteria_html = gr.HTML()
+                        skills_html = gr.HTML(elem_classes=["neon-card"])
+                    with gr.Column(scale=2, min_width=320):
+                        quality_md = gr.Markdown(elem_classes=["neon-card"])
+                        sector_criteria_html = gr.HTML(elem_classes=["step-block"])
+                        timeline_md = gr.Markdown(elem_classes=["neon-card"])
 
         # ── Onglet 2 : Recherche d'offres ─────────────────────────────────────
         with gr.Tab("🔍 Recherche d'offres"):
-            gr.Markdown("Trouvez les offres proches de votre CV, classées de la plus à la moins proche.")
-            with gr.Accordion("Sources d'offres et données envoyées", open=False):
-                gr.Markdown(
-                    "La recherche envoie à **Adzuna** et **France Travail** les intitulés "
-                    "ci-dessous (celui de votre CV et, si besoin, des intitulés équivalents "
-                    "tirés de notre liste interne de métiers) et votre localisation. "
-                    "**Jooble** (siège en Ukraine) est désactivée par défaut : cochez-la "
-                    "ci-dessous pour l'interroger aussi ; elle ne reçoit que le premier "
-                    "intitulé. Chaque clic sur « Analyser cette offre » envoie le texte de "
-                    "votre CV (sans vos coordonnées) et celui de l'offre à Anthropic "
-                    "(États-Unis)."
-                )
-                sources_html = gr.HTML()
-                active_providers_checkbox = gr.CheckboxGroup(
-                    choices=[(f"{label} ({sub})", key) for key, (label, sub) in _PROVIDER_LABELS.items()],
-                    value=_default_active_providers(),
-                    label="Sources interrogées",
-                )
+            with gr.Column(elem_classes=["neon-panel", "panel-main"]):
+                gr.HTML(step_label(3, "Rechercher"), elem_classes=["step-block"])
+                gr.Markdown("Trouvez les offres proches de votre CV, classées de la plus à la moins proche.")
+                cv_context_md = gr.Markdown(_NO_CV_MD, elem_classes=["cv-context"])
+                with gr.Row(equal_height=False):
+                    with gr.Column(scale=2, min_width=280):
+                        job_title_input = gr.Dropdown(
+                            label=f"Intitulés recherchés · {MAX_SEARCH_TITLES} max",
+                            info="Les équivalents ne sont interrogés que si nécessaire.",
+                            choices=[],
+                            value=[],
+                            multiselect=True,
+                            allow_custom_value=True,
+                            max_choices=MAX_SEARCH_TITLES,
+                            elem_classes=["title-chips"],
+                        )
+                        title_hint_md = gr.Markdown(
+                            f"✏️ {_NO_TITLE_MD} Tapez-le puis appuyez sur Entrée.",
+                            elem_classes=["upload-hint"],
+                            visible=False,  # on_titles_change
+                        )
+                        suggest_titles_btn = gr.Button(
+                            "✨ Proposer des intitulés équivalents",
+                            size="sm",
+                            elem_classes=["analyze-outline"],
+                            visible=False,  # on_titles_change
+                        )
+                    with gr.Column(scale=1, min_width=200):
+                        region_dropdown = gr.Dropdown(
+                            choices=FRANCE_REGIONS,
+                            label="Région",
+                            info=_REGION_INFO_DEFAULT,
+                            value=None,
+                        )
+                        search_btn = gr.Button(
+                            "🔍 Rechercher des offres",
+                            variant="primary",
+                            interactive=False,
+                            elem_classes=["primary-cta"],
+                        )
+                with gr.Accordion("Sources d'offres et données envoyées", open=False):
+                    gr.Markdown(
+                        "La recherche envoie à **Adzuna** et **France Travail** les intitulés "
+                        "ci-dessus (celui de votre CV et, si besoin, des intitulés équivalents "
+                        "tirés de notre liste interne de métiers) et votre localisation. "
+                        "**Jooble** (siège en Ukraine) est désactivée par défaut : cochez-la "
+                        "ci-dessous pour l'interroger aussi ; elle ne reçoit que le premier "
+                        "intitulé. Chaque clic sur « Analyser cette offre » envoie le texte de "
+                        "votre CV (sans vos coordonnées) et celui de l'offre à Anthropic "
+                        "(États-Unis)."
+                    )
+                    sources_html = gr.HTML()
+                    active_providers_checkbox = gr.CheckboxGroup(
+                        choices=[(f"{label} ({sub})", key) for key, (label, sub) in _PROVIDER_LABELS.items()],
+                        value=_default_active_providers(),
+                        label="Sources interrogées",
+                    )
 
-            cv_context_md = gr.Markdown(_NO_CV_MD)
-            with gr.Row(equal_height=False):
-                with gr.Column(scale=2, min_width=280):
-                    job_title_input = gr.Dropdown(
-                        label=f"Intitulés recherchés · {MAX_SEARCH_TITLES} max",
-                        info="Les équivalents ne sont interrogés que si nécessaire.",
-                        choices=[],
-                        value=[],
-                        multiselect=True,
-                        allow_custom_value=True,
-                        max_choices=MAX_SEARCH_TITLES,
-                        elem_classes=["title-chips"],
-                    )
-                    title_hint_md = gr.Markdown(
-                        f"✏️ {_NO_TITLE_MD} Tapez-le puis appuyez sur Entrée.",
-                        elem_classes=["upload-hint"],
-                        visible=False,  # on_titles_change
-                    )
-                    suggest_titles_btn = gr.Button(
-                        "✨ Proposer des intitulés équivalents",
-                        size="sm",
-                        elem_classes=["analyze-outline"],
-                        visible=False,  # on_titles_change
-                    )
-                with gr.Column(scale=1, min_width=200):
-                    region_dropdown = gr.Dropdown(
-                        choices=FRANCE_REGIONS,
-                        label="Région",
-                        info=_REGION_INFO_DEFAULT,
-                        value=None,
-                    )
-                    search_btn = gr.Button(
-                        "🔍 Rechercher des offres",
-                        variant="primary",
-                        interactive=False,
-                        elem_classes=["primary-cta"],
-                    )
-            search_summary = gr.HTML()
+            search_summary = gr.HTML(elem_classes=["step-block"])
             search_status_md = gr.Markdown()
 
-            with gr.Row():
+            with gr.Row(elem_id="filters-row"):
                 source_filter_dropdown = gr.Dropdown(
                     choices=_source_filter_choices(),
                     value=_SOURCE_FILTER_ALL,
@@ -2074,6 +1543,13 @@ with gr.Blocks(
         outputs=[sources_html, provider_status_state],
     )
 
+# No Hugging Face header on a Space opened directly (*.hf.space): Gradio would
+# load it with Google Fonts and calls to huggingface.co (RGPD, self_hosted.py).
+demo.space_id = None
+
 if __name__ == "__main__":
     # show_api=False: no « Use via API » link in the footer.
-    demo.launch(server_name="0.0.0.0", server_port=7860, show_api=False)
+    # app_kwargs: fonts and iframe-resizer served by the app, Gradio's
+    # third-party tags removed from the page (src/ui/self_hosted.py).
+    demo.launch(server_name="0.0.0.0", server_port=7860, show_api=False,
+                app_kwargs=self_hosted_app_kwargs())

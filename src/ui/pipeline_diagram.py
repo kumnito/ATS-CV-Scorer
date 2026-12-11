@@ -3,20 +3,21 @@
 Architecture:
 - get_pipeline_html()  → renders the diagram ONCE (yield 1).
 - get_stage_signal()   → tiny hidden HTML updated at each subsequent yield.
-- BRIDGE_JS            → MutationObserver injected via gr.Blocks(js=...).
+- BRIDGE_JS            → MutationObserver injected via gr.Blocks(head=<script>).
                          Observes the signal component and updates the
                          persistent diagram DOM in-place — zero innerHTML
                          replacement, zero flickering, real CSS transitions.
 """
 
-_GREEN = "#22c55e"
-_GRAY = "#e0dfd8"
+# Thème « Grille néon » : connecteurs terminés en cyan, à venir en bleu nuit.
+_GREEN = "#3DF2FF"
+_GRAY = "#1C3440"
 _HIDDEN = '<div id="ats-pipeline" style="display:none"></div>'
 
 _CSS = """<style>
-@keyframes borderPulse {
-  0%,100% { border-color: #6366f1; }
-  50%      { border-color: #a5b4fc; }
+@keyframes atsGlow {
+  0%,100% { box-shadow: 0 0 6px rgba(61,242,255,.25); }
+  50%     { box-shadow: 0 0 18px rgba(61,242,255,.6); }
 }
 @keyframes spinDot { to { transform: rotate(360deg); } }
 @keyframes slideDown {
@@ -25,31 +26,31 @@ _CSS = """<style>
 }
 @keyframes ats-draw { to { stroke-dashoffset: 0; } }
 #ats-pipeline {
-  background: var(--background-fill-primary, #fff);
-  border: 0.5px solid var(--border-color-primary, #e0dfd8);
-  border-radius: 10px;
-  padding: 12px 14px;
+  background: transparent;
+  border: none;
+  padding: 12px 6px;
   animation: slideDown .25s ease;
-  font-family: Inter, sans-serif;
+  font-family: Inter, system-ui, sans-serif;
 }
 .ats-hdr {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 .ats-lbl {
-  font-size: 10px;
+  font-family: Orbitron, Inter, sans-serif;
+  font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: .06em;
-  color: #64748b;
+  letter-spacing: .16em;
+  color: #8FB3C2;
 }
-.dark .ats-lbl { color: var(--body-text-color-subdued, #94a3b8); }
 .ats-status {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  color: #6366f1;
+  color: #3DF2FF;
   margin-left: 4px;
 }
 .ats-inner {
@@ -58,48 +59,48 @@ _CSS = """<style>
   align-items: center;
 }
 .ats-node {
-  border: 1px solid #e0dfd8;
-  border-radius: 8px;
-  padding: 7px 16px;
-  background: #fff;
+  border: 1px solid rgba(61,242,255,.25);
+  border-radius: 6px;
+  padding: 8px 16px;
+  background: #050B15;
   text-align: center;
   position: relative;
+  max-width: 100%;
+  box-sizing: border-box;
   transition: border-color .4s, background .4s;
 }
 .ats-node .nt {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  color: #57534e;  /* 7.4:1 on white */
-  white-space: nowrap;
+  color: #B9D8E3;  /* 12.9:1 on #050B15 */
   transition: color .4s;
 }
 .ats-node .ns {
-  font-size: 10px;
-  color: #6b6a63;  /* 5.3:1 on white (was #b4b2a9, 2.0:1) */
+  font-size: 11px;
+  color: #8FB3C2;  /* 8.9:1 on #050B15 */
   margin-top: 1px;
-  white-space: nowrap;
   transition: color .4s;
 }
 .ats-node.active {
-  border-color: #6366f1;
-  background: #eef2ff;
-  animation: borderPulse 1.4s ease-in-out infinite;
+  border-color: #3DF2FF;
+  background: #071A22;
+  animation: atsGlow 1.4s ease-in-out infinite;
 }
-.ats-node.active .nt { color: #4338ca; }
-.ats-node.active .ns { color: #4f46e5; }  /* 5.6:1 on #eef2ff (was #818cf8) */
+.ats-node.active .nt { color: #F2FDFF; }
+.ats-node.active .ns { color: #A8CBD8; }
 .ats-node.done {
-  border-color: #22c55e;
-  background: #f0fdf4;
+  border-color: rgba(61,242,255,.55);
+  background: #050B15;
   animation: none;
 }
-.ats-node.done .nt { color: #15803d; }
-.ats-node.done .ns { color: #166534; }  /* 6.9:1 on #f0fdf4 (was #86efac, 1.4:1) */
+.ats-node.done .nt { color: #3DF2FF; }
+.ats-node.done .ns { color: #A8CBD8; }
 .ats-sdot {
   display: none;
   position: absolute;
-  top: -5px; right: -5px;
+  top: -6px; right: -6px;
   width: 14px; height: 14px;
-  border: 2px solid #6366f1;
+  border: 2px solid #3DF2FF;
   border-top-color: transparent;
   border-radius: 50%;
   animation: spinDot .8s linear infinite;
@@ -108,14 +109,16 @@ _CSS = """<style>
 .ats-ck {
   display: none;
   position: absolute;
-  top: -5px; right: -5px;
-  width: 14px; height: 14px;
-  background: #22c55e;
+  top: -6px; right: -6px;
+  width: 15px; height: 15px;
+  background: #3DF2FF;
   border-radius: 50%;
-  color: #fff;
-  font-size: 8px;
-  line-height: 14px;
+  color: #05070D;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 15px;
   text-align: center;
+  box-shadow: 0 0 8px rgba(61,242,255,.7);
 }
 .ats-node.done .ats-ck { display: block; }
 .ats-fork-row {
@@ -124,23 +127,14 @@ _CSS = """<style>
   gap: 12px;
   justify-content: center;
 }
-.dark .ats-node            { background: #1e1e2e; border-color: #3a3a5c; }
-.dark .ats-node .nt        { color: #a1a1aa; }
-.dark .ats-node .ns        { color: #a1a1aa; }
-.dark .ats-node.active .ns { color: #a5b4fc; }
-.dark .ats-node.done .ns   { color: #86efac; }
-.dark .ats-node.active     { background: #1e1b4b; border-color: #818cf8; }
-.dark .ats-node.active .nt { color: #a5b4fc; }
-.dark .ats-node.done       { background: #052e16; border-color: #4ade80; }
-.dark .ats-node.done .nt   { color: #86efac; }
 </style>"""
 
-# JS injected once via gr.Blocks(js=BRIDGE_JS).
+# JS injected once via gr.Blocks(head=f"<script>{BRIDGE_JS}</script>").
 # Observes #ats-stage-signal for data-stage changes and updates the
 # persistent diagram DOM in-place — no innerHTML replacement.
 BRIDGE_JS = """
 (function() {
-  var G = '#22c55e', GR = '#e0dfd8';
+  var G = '#3DF2FF', GR = '#1C3440';
   var IDX = {extract:0, nlp:1, sector:2, quality:3, done:4};
 
   var BLOCKS = {
@@ -242,7 +236,7 @@ BRIDGE_JS = """
     var s = ge('ats-status');
     if (s) {
       s.textContent = STATUS[stage] || '';
-      s.style.color = stage === 'done' ? 'var(--match-strong-text, #15803d)' : '';
+      s.style.color = '';
     }
     var lbl = document.querySelector('#ats-pipeline .ats-lbl');
     if (lbl) {

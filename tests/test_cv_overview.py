@@ -50,3 +50,11 @@ def test_keyword_criterion_states_counts_in_plain_words():
     result = has_profile_keywords(NormalizedCV(raw_text="Python et Docker au quotidien"), criterion)
     assert result.evidence == ["2 mots-clés du métier sur 3"]
     assert (result.found, result.expected) == (2, 3)
+
+
+def test_keyword_card_is_in_alert_when_the_keyword_criterion_fails():
+    from src.ui.cv_overview import keyword_alert
+
+    assert keyword_alert([_crit("eval_profile_keywords", 10, False, found=2, expected=14)])
+    assert not keyword_alert([_crit("eval_profile_keywords", 10, True, found=9, expected=14)])
+    assert not keyword_alert([_crit("eval_experience", 60, False)])

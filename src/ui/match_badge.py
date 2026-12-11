@@ -22,13 +22,15 @@ SCORE_TOOLTIP = (
 @dataclass(frozen=True)
 class MatchBadge:
     label: str
-    color: str          # hue: tint and border
-    text_var: str       # CSS variable of the text colour (light / dark)
+    color: str          # hue: tint and border ("Grille néon" theme)
+    text_var: str       # CSS variable of the text colour (app CSS)
     text_fallback: str  # outside app.py (tests, API)
+    css_class: str      # .match-badge.<css_class> (neon_theme.css)
 
 
-STRONG = MatchBadge("Correspondance forte", "#22c55e", "--match-strong-text", "#15803d")
-PARTIAL = MatchBadge("Correspondance partielle", "#f59e0b", "--match-partial-text", "#b45309")
+# Cyan for a strong match, orange for a partial one (theme accent and alert).
+STRONG = MatchBadge("Correspondance forte", "#3DF2FF", "--match-strong-text", "#3DF2FF", "strong")
+PARTIAL = MatchBadge("Correspondance partielle", "#FF9F43", "--match-partial-text", "#FFB877", "partial")
 
 
 def match_badge(score: float) -> MatchBadge | None:
@@ -47,12 +49,11 @@ def match_badge(score: float) -> MatchBadge | None:
 def match_score_html(score: float) -> str:
     """Badge (s'il y en a un) + score en petit, gris, avec infobulle."""
     badge = match_badge(score)
-    # Text in a darker shade of the badge hue (app.py CSS variables, with a
-    # dark-mode value): #22c55e on its pale tint is only 2.3:1.
+    # Light text on a dark tint of the hue: ≥ 4.5:1 (tests/test_neon_theme.py).
     badge_html = (
-        f'<span style="display:inline-block;padding:2px 10px;border-radius:999px;'
-        f"font-size:12px;font-weight:600;color:var({badge.text_var}, {badge.text_fallback});"
-        f'background:{badge.color}1a;border:1px solid {badge.color}55">'
+        f'<span class="match-badge {badge.css_class}" '
+        f"style=\"color:var({badge.text_var}, {badge.text_fallback});"
+        f'background:{badge.color}1a;border:1px solid {badge.color}8c">'
         f"{escape(badge.label)}</span>"
         if badge
         else ""

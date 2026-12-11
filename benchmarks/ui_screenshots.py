@@ -14,6 +14,8 @@ arrêtées, et comparé pixel à pixel (écart affiché).
 Contrôles affichés à la fin (code de sortie 1 si l'un échoue) :
 - aucune requête du navigateur vers un autre domaine que l'application
   (polices auto-hébergées, RGPD), et aucune balise tierce dans la page servie ;
+  seule exception, sur une page servie depuis le Space (*.hf.space, voir
+  benchmarks/space_check.py) : l'URL exacte self_hosted.HF_SPACE_STATUS_URL ;
 - avec `prefers-reduced-motion: reduce`, aucune animation en cours ;
 - aucun emoji dans la page à chaque capture (texte et attributs) ;
 - parcours guidé : onglet des offres éteint avant l'analyse, allumé après ;
@@ -315,9 +317,15 @@ def _no_title_flow(page, prefix: str) -> None:
 def _open(browser, viewport: dict, query: str = "", third_party: list | None = None, **context):
     page = browser.new_page(viewport=viewport, device_scale_factor=1, locale="fr-FR", **context)
     if third_party is not None:
+        from src.ui.self_hosted import is_allowed_third_party
+
         def _check(request):
             host = urlparse(request.url).hostname
-            if request.url.startswith(("http://", "https://", "ws://", "wss://")) and host not in LOCAL_HOSTS:
+            if (
+                request.url.startswith(("http://", "https://", "ws://", "wss://"))
+                and host not in LOCAL_HOSTS
+                and not is_allowed_third_party(request.url, page.url)
+            ):
                 third_party.append(request.url)
         page.on("request", _check)
     page.goto(f"http://127.0.0.1:{PORT}/{query}")

@@ -39,6 +39,15 @@ région choisie) sont transmis aux sites d'emploi.
 
 PRIVACY_DETAILS_LABEL = "Détail : destinataires, durées, vos droits"
 
+# Gradio 4.44 (client JS), sur une page servie depuis *.hf.space, interroge
+# huggingface.co sur l'état du Space (self_hosted.HF_SPACE_STATUS_URL) :
+# acceptée et annoncée (2026-12-11), le destinataire est l'hébergeur déjà nommé.
+HOST_STATUS_SENTENCE = (
+    "Hugging Face, hébergeur de l'application, reçoit aussi une requête technique "
+    "qui vérifie l'état du service : à l'ouverture de la page, votre navigateur "
+    "interroge huggingface.co avec le seul nom de l'application, rien de votre CV."
+)
+
 PRIVACY_DETAILS_MD = f"""\
 **Responsable du traitement :** Kumnito PEN — contact : [kumnito@gmail.com](mailto:kumnito@gmail.com)
 
@@ -63,6 +72,8 @@ intitulés de poste et la région que vous saisissez.
 | **Adzuna** (Royaume-Uni) | les intitulés de poste recherchés (4 au plus, modifiables avant la recherche) et la localisation : code postal et commune du CV (rayon de 30 km), ou son département seul, ou la région choisie | à chaque recherche, si la source est active (une recherche identique dans l'heure ne lui est pas renvoyée) |
 | **Jooble** (siège en Ukraine) | **le premier intitulé seulement** et la même localisation | à chaque recherche, **seulement si vous activez cette source** |
 | **France Travail** (France) | les intitulés de poste recherchés et le code officiel (INSEE) de la commune du CV avec un rayon de 30 km, ou son numéro de département, ou le code de la région choisie | à chaque recherche, si la source est active (une recherche identique dans l'heure ne lui est pas renvoyée) |
+
+{HOST_STATUS_SENTENCE}
 
 **Intitulés et localisation envoyés pour la recherche :** le premier intitulé \
 est celui que vous visez, lu dans l'en-tête de votre CV (à défaut, votre poste \

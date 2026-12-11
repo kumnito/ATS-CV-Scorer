@@ -9,10 +9,13 @@ from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
+from src.ui.privacy_notice import HOST_STATUS_SENTENCE, PRIVACY_DETAILS_MD
 from src.ui.self_hosted import (
+    HF_SPACE_STATUS_URL,
     IFRAME_RESIZER_URL,
     SelfHostedAssets,
     app_kwargs,
+    is_allowed_third_party,
     strip_third_party,
     third_party_resources,
 )
@@ -91,3 +94,31 @@ def test_only_listed_files_are_served():
 def test_app_kwargs_install_the_middleware():
     (middleware,) = app_kwargs()["middleware"]
     assert middleware.cls is SelfHostedAssets
+
+
+def test_only_the_exact_space_status_request_is_allowed_and_only_on_the_space():
+    space = "https://voroman-ats-cv-scorer.hf.space/"
+    assert is_allowed_third_party(HF_SPACE_STATUS_URL, space)
+    assert is_allowed_third_party(HF_SPACE_STATUS_URL, space + "?__theme=dark")
+    for url in (
+        HF_SPACE_STATUS_URL + "?x=1",
+        HF_SPACE_STATUS_URL + "/",
+        HF_SPACE_STATUS_URL.replace("https:", "http:"),
+        "https://huggingface.co/api/spaces/by-subdomain/other-space",
+        "https://huggingface.co/api/spaces/voroman/ats-cv-scorer",
+        "https://fonts.googleapis.com/css2?family=Inter",
+    ):
+        assert not is_allowed_third_party(url, space), url
+    for page in ("http://127.0.0.1:7860/", "https://other-space.hf.space/", "https://evil.example.com/"):
+        assert not is_allowed_third_party(HF_SPACE_STATUS_URL, page), page
+
+
+def test_space_status_request_is_the_one_gradio_makes_and_is_announced():
+    # Gradio 4.44's client builds this URL from the *.hf.space subdomain. On a
+    # Gradio upgrade, this fails if the call changes: review the allowlist and
+    # the privacy notice.
+    bundles = (GRADIO_PAGE.parent / "assets").glob("index-*.js")
+    assert any("https://huggingface.co/api/spaces/by-subdomain/${" in b.read_text(encoding="utf-8") for b in bundles)
+    assert HF_SPACE_STATUS_URL.rsplit("/", 1)[1] == "voroman-ats-cv-scorer"
+    assert HOST_STATUS_SENTENCE in PRIVACY_DETAILS_MD
+    assert "requête technique qui vérifie l'état du service" in HOST_STATUS_SENTENCE

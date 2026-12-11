@@ -10,6 +10,13 @@ Gradio 4.44 adds three third-party contacts of its own to every page:
   loads Google Fonts and calls huggingface.co: turned off in app.py by
   ``demo.space_id = None``.
 
+One contact remains, accepted and announced in the privacy notice
+(``privacy_notice.HOST_STATUS_SENTENCE``): on a page served from ``*.hf.space``,
+Gradio's JS client asks huggingface.co for the Space status
+(``HF_SPACE_STATUS_URL``). The recipient is the host, already named, which
+already sees the visitor's IP address when serving the page. Checks allow this
+exact URL only (`is_allowed_third_party`): any other third-party request fails.
+
 `SelfHostedAssets` (pure ASGI middleware, passed to ``demo.launch(app_kwargs=...)``)
 rewrites the HTML pages served by Gradio: the preconnect links are removed and
 the iframe-resizer script is served from this application. It also serves the
@@ -23,6 +30,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from starlette.middleware import Middleware
 
@@ -54,6 +62,17 @@ _IFRAME_RESIZER_RE = re.compile(
 # Any resource loaded from another origin: <script src>, <link href>, <img src>,
 # <iframe src>. The og:url <meta content="https://gradio.app/"> loads nothing.
 _THIRD_PARTY_RE = re.compile(r"<(?:script|link|img|iframe)\b[^>]*\b(?:src|href)=\"(https?:)?//[^\"]+\"", re.S)
+
+
+# Gradio 4.44, templates/frontend/assets/index-*.js (`Kt` / `ge`): space status.
+HF_SPACE_STATUS_URL = "https://huggingface.co/api/spaces/by-subdomain/voroman-ats-cv-scorer"
+_SPACE_HOST = "voroman-ats-cv-scorer.hf.space"
+
+
+def is_allowed_third_party(url: str, page_url: str) -> bool:
+    """Third-party browser request accepted by the checks: the Space status
+    request, exact URL, and only when the page itself comes from the Space."""
+    return url == HF_SPACE_STATUS_URL and urlsplit(page_url).hostname == _SPACE_HOST
 
 
 def strip_third_party(html: str) -> str:

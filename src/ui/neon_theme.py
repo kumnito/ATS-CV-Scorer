@@ -70,6 +70,7 @@ CONTRAST_PAIRS: list[tuple[str, str, list[str]]] = [
     ("badge « Correspondance faible »", TEXT_SECONDARY, [BG, PANEL]),
     ("phrase du bloc « Étape suivante »", HEADING, _ON_PANEL),
     ("mention de l'envoi à Claude au-dessus des offres (12 px)", TEXT_SECONDARY, _PAGE),
+    ("mention ESCO du pied de page (12 px)", TEXT_SECONDARY, _PAGE),
     ("étiquette d'intitulé", HEADING, ["#07111C", "rgba(61,242,255,0.10)"]),
     ("champ de saisie, texte indicatif", TEXT_SECONDARY, ["#07111C"]),
     ("puce de compétence", TEXT, [BG, PANEL, "rgba(61,242,255,0.06)"]),

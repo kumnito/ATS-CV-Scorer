@@ -289,6 +289,7 @@ Maquette de référence : `docs/design/reference_grille_neon.html`. Code : `src/
 - **Polices intégrées en base64** dans `assets/fonts/fonts.css` (généré par `scripts/embed_fonts.py`) : aucun appel à Google Fonts (RGPD), et aucun fichier binaire dans le dépôt, car le compte Hugging Face gratuit refuse les objets Git LFS (quota de stockage) et le Space refuse les binaires poussés directement. `tests/test_fonts.py` vérifie que le CSS correspond octet pour octet aux fichiers d'origine.
 - **Parcours guidé analyse → offres** : onglets « Analyse du CV » → « Offres d'emploi », reliés par une flèche. Après l'analyse, l'onglet des offres s'allume (cyan, pastille « Suivant ») et un bloc « Étape suivante » propose « Trouver mes offres → », qui ouvre l'onglet sans lancer de recherche (chaque recherche compte dans le quota Adzuna). Une seule action principale par étape ; étapes numérotées de « 01 · Déposer » à « 04 · Offres ».
 - **Animations en CSS seul** (`transform` / `opacity`, fluides sur mobile) : sol quadrillé en perspective sous l'en-tête, traînées de lumière autour de la zone de dépôt, anneau du score, pulsation de la carte « Mots-clés du métier » quand le critère manque. Le schéma du traitement trace ses connecteurs SVG étape par étape. Avec `prefers-reduced-motion: reduce`, tout s'arrête et le schéma s'affiche déjà tracé.
+- **Pied de page** : mention exigée par ESCO (phrase anglaise exacte, puis sa traduction), en gris secondaire 12 px, au-dessus de « Construit avec Gradio ».
 - **Aucun emoji** dans l'interface ni dans le feedback (`strip_emoji`) : des icônes SVG au trait (`src/ui/icons.py`) là où un pictogramme aide ; restent ✓, ✕ et les flèches. Contrôlé par `tests/test_no_emoji.py` et à chaque capture.
 - **Contrastes testés** : chaque couple texte / fond est déclaré dans `CONTRAST_PAIRS` (27 couples) et doit atteindre 4,5:1 (`tests/test_neon_theme.py`), petits libellés compris.
 - **Mise en page** : une colonne sur mobile (390 px), contenu centré de 1 200 px au-delà de 1 440 px, jamais de défilement horizontal.
@@ -381,10 +382,8 @@ OCR (niveau 2) requiert : `tesseract-ocr`, `tesseract-ocr-fra`, `poppler-utils`
 
 - **Source :** API ESCO, Commission européenne ([esco.ec.europa.eu](https://esco.ec.europa.eu)).
 - **Conditions :** selon la [FAQ d'ESCO](https://esco.ec.europa.eu/en/about-esco/faq), en application de la décision de la Commission du 12 décembre 2011 relative à la réutilisation des documents de la Commission (2011/833/UE), la classification peut être téléchargée, utilisée, reproduite et réutilisée gratuitement, à toute fin, à deux conditions : publier la mention d'attribution, et signaler comme telle toute version modifiée ou adaptée.
-- **Mention d'attribution exigée :** « This service uses the ESCO classification of the European Commission. » (Ce service utilise la classification ESCO de la Commission européenne.)
-- **Modifications :** version adaptée. Les lexiques ne gardent qu'une sélection de compétences et de métiers d'ESCO, filtrée et fusionnée avec les lexiques du projet.
-
-**Jeu de données Hugging Face `jackboyla/all-job-skills`**, seconde source facultative de `LexiconBuilder` : **aucune licence indiquée**. Le jeu n'est plus accessible sur Hugging Face (page et API en erreur le 2026-12-12), et le fichier `lexicons_generated.json` suivi n'en contient rien (`"sources": ["esco"]`).
+- **Mention d'attribution exigée :** « This service uses the ESCO classification of the European Commission. », affichée dans le pied de page de l'application, suivie de sa traduction « Ce service utilise la classification ESCO de la Commission européenne (version adaptée). » (`src/ui/privacy_notice.py`, vérifiée par `tests/test_privacy_notice.py` et `benchmarks/space_check.py`).
+- **Modifications :** version adaptée. Les lexiques générés viennent d'ESCO seulement : une sélection de compétences et de métiers, filtrée, puis fusionnée au démarrage avec les lexiques écrits dans le code (`src/core/lexicons.py`).
 
 **iframe-resizer** 4.3.1 (`assets/vendor/iframeResizer.contentWindow.min.js`), licence MIT : script de Gradio 4.44, servi par l'application au lieu de cdnjs.
 
@@ -395,8 +394,8 @@ make update-lexicons
 ```
 
 Lance `python -m src.services.lexicon_builder --force`, donc `LexiconBuilder.build(force_refresh=True)` :
-1. Interroge l'API ESCO (Union européenne) pour les compétences et les métiers, puis le jeu de données Hugging Face `jackboyla/all-job-skills` (plus accessible aujourd'hui) ; une source indisponible est ignorée. Licences : « Données et licences ».
-2. Fusionne les résultats et régénère `lexicons_generated.json`, à la racine du dépôt (commit le fichier pour propager les mises à jour).
+1. Interroge l'API ESCO (Commission européenne), seule source, pour les compétences et les métiers. Licence et mention exigée : « Données et licences ».
+2. Régénère `lexicons_generated.json`, à la racine du dépôt (commit le fichier pour propager les mises à jour). Le fichier n'est pas réécrit si son contenu ne change pas (date de génération comprise), ni si ESCO ne répond pas.
 3. Les embeddings des expressions de compétences (`lexicons_embeddings.npy`, non suivi) sont recalculés au démarrage par `init_lexicons()` s'ils manquent ou n'ont plus le bon nombre de lignes.
 4. Relancer l'app (`make run`) pour charger le nouveau fichier.
 
@@ -407,6 +406,7 @@ Sans `--force` (`python -m src.services.lexicon_builder`), le builder renvoie le
 - **Détection du métier** : secteur juste pour 16 CV sur 25 du corpus de test (64 %), objectif 80 %. Principale cause : le lexique d'intitulés (58 mots-clés) ignore des métiers courants. Pas encore de profil « AI Engineer / IA générative » ni « Data Engineer ».
 - **Calibration du score** sur 12 paires CV / offre adaptées, avec des CV synthétiques : seuils à re-mesurer quand le jeu s'agrandit.
 - **Feedback** : le vérificateur ne laisse passer que réordonnancements et suppressions, et ne détecte pas deux mots d'un même poste recombinés en fausse affirmation ; « Avant » s'arrête parfois au milieu d'une phrase.
+- **Lexiques ESCO** figés au 10 juin 2026 : une régénération (décembre 2026) ajoute environ 420 compétences et 30 métiers, dont certains mal classés (« food storage » rangé en ML). À mesurer avec `benchmark_sectoriel` avant de l'intégrer.
 - **Vision** désactivée faute de masquage des coordonnées sur l'image ; l'API REST n'est pas déployée.
 
 Liste complète, avec impact et effort : section « Dette technique résiduelle » de [`CLAUDE.md`](CLAUDE.md).

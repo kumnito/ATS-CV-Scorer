@@ -1,4 +1,7 @@
-"""Builds skill/job lexicons from external sources (ESCO API + HuggingFace datasets).
+"""Builds skill/job lexicons from the ESCO API (European Commission), adapted version.
+
+ESCO is the only source: its reuse terms (Decision 2011/833/EU) require the
+attribution shown in the app footer (privacy_notice.ESCO_ATTRIBUTION_EN).
 
 Run directly to refresh lexicons_generated.json:
     python -m src.services.lexicon_builder [--force]
@@ -256,12 +259,8 @@ def _merge_partial(target: dict, partial: dict) -> None:
                 seen_existing.add(item)
 
 
-def _detect_skill_field(columns: list[str]) -> Optional[str]:
-    """Return the first column name that looks like it contains skill strings."""
-    for candidate in ("skill", "skills", "name", "label", "text", "title"):
-        if candidate in columns:
-            return candidate
-    return None
+def _without_timestamp(data: dict) -> dict:
+    return {k: v for k, v in data.items() if k != "generated_at"}
 
 
 class LexiconBuilder:
@@ -298,24 +297,37 @@ class LexiconBuilder:
             "sources": [],
         }
 
-        for fetch_fn, source_name in [
-            (self._fetch_esco, "esco"),
-            (self._fetch_huggingface, "huggingface"),
-        ]:
-            try:
-                partial = fetch_fn()
-                _merge_partial(result, partial)
-                result["sources"].append(source_name)
-                logger.info("Loaded lexicons from %s", source_name)
-            except Exception as exc:
-                logger.warning("Skipping %s source: %s", source_name, exc)
+        try:
+            _merge_partial(result, self._fetch_esco())
+            result["sources"].append("esco")
+            logger.info("Loaded lexicons from esco")
+        except Exception as exc:
+            logger.warning("Skipping esco source: %s", exc)
 
         result["embedded_skills"] = self._compute_embeddings(result)
+
+        previous = self._read_existing()
+        if previous is not None and not result["sources"]:
+            # ESCO unreachable: never replace usable lexicons with empty ones.
+            logger.warning("No source reachable: %s kept as is", self._output.name)
+            return previous
+        if previous is not None and _without_timestamp(previous) == _without_timestamp(result):
+            # Same lexicons: keep the file (and its generation date) untouched.
+            logger.info("Lexicons unchanged: %s not rewritten", self._output.name)
+            return previous
 
         self._output.write_text(
             json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         return result
+
+    def _read_existing(self) -> Optional[dict]:
+        if not self._output.exists():
+            return None
+        try:
+            return json.loads(self._output.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return None
 
     # ------------------------------------------------------------------
     # Semantic embeddings for multi-word ESCO skill phrases
@@ -352,7 +364,7 @@ class LexiconBuilder:
         return phrases
 
     # ------------------------------------------------------------------
-    # ESCO source (Priority 1)
+    # ESCO source
     # ------------------------------------------------------------------
 
     def _fetch_esco(self) -> dict:
@@ -419,43 +431,6 @@ class LexiconBuilder:
         if resp.status_code != 200:
             return None
         return resp.json()
-
-    # ------------------------------------------------------------------
-    # HuggingFace source (Priority 2)
-    # ------------------------------------------------------------------
-
-    def _fetch_huggingface(self) -> dict:
-        try:
-            from datasets import load_dataset  # type: ignore[import]
-        except ImportError as exc:
-            raise RuntimeError(
-                "datasets package not installed — run: pip install datasets"
-            ) from exc
-
-        ds = load_dataset("jackboyla/all-job-skills", split="train")
-        skill_field = _detect_skill_field(ds.column_names)
-        if not skill_field:
-            raise RuntimeError(
-                f"Cannot find skill column in dataset. Available columns: {ds.column_names}"
-            )
-
-        skills_by_category: dict[str, list[str]] = {
-            cat: [] for cat in list(_CATEGORY_KEYWORDS) + ["other"]
-        }
-        for row in ds:
-            raw = str(row.get(skill_field, "")).strip().lower()
-            if not raw or len(raw.split()) > 4:
-                continue
-            cat = _categorize(raw)
-            if raw not in skills_by_category[cat]:
-                skills_by_category[cat].append(raw)
-
-        return {
-            "skill_categories": skills_by_category,
-            "job_titles": [],
-            "action_verbs_en": [],
-            "action_verbs_fr": [],
-        }
 
     # ------------------------------------------------------------------
     # Sector keyword builder (called by make update-lexicons --sectors)

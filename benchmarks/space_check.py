@@ -8,6 +8,7 @@ Claude). Sur 390, 1280 et 1920 px :
 - fonts.css servi (200), Orbitron et Inter appliquées (document.fonts) ;
 - aucun emoji ; libellé de consentement actuel présent, ancien absent ;
 - phrase sur la requête technique présente dans le détail « Vos données » ;
+- mention exigée par ESCO, phrase anglaise exacte, visible en pied de page ;
 - aucun défilement horizontal.
 Captures : benchmarks/private/ui/space_{mobile,1280,1920}_accueil.png.
 
@@ -26,7 +27,11 @@ sys.path.insert(0, str(ROOT))
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from src.core.emoji import find_emoji  # noqa: E402
-from src.ui.privacy_notice import CONSENT_LABEL, HOST_STATUS_SENTENCE  # noqa: E402
+from src.ui.privacy_notice import (  # noqa: E402
+    CONSENT_LABEL,
+    ESCO_ATTRIBUTION_EN,
+    HOST_STATUS_SENTENCE,
+)
 from src.ui.self_hosted import is_allowed_third_party  # noqa: E402
 
 DEFAULT_URL = "https://voroman-ats-cv-scorer.hf.space/"
@@ -88,6 +93,7 @@ def check(url: str) -> list[str]:
                     "nouveau présent, ancien absent",
                 ),
                 "phrase de la requête technique": (_norm(HOST_STATUS_SENTENCE) in content, "détail « Vos données »"),
+                "mention ESCO": (_norm(ESCO_ATTRIBUTION_EN) in visible, "phrase anglaise exacte, pied de page"),
                 "défilement horizontal": (overflow <= 0, f"{overflow} px"),
             }
             for name, (ok, detail) in results.items():

@@ -8,7 +8,6 @@ import pytest
 from src.services.lexicon_builder import (
     LexiconBuilder,
     _categorize,
-    _detect_skill_field,
     _merge_partial,
     _normalize_skill,
 )
@@ -107,17 +106,6 @@ class TestCategorize:
         assert _categorize("some-obscure-tool-xyz") == "other"
 
 
-class TestDetectSkillField:
-    def test_finds_skill_column(self):
-        assert _detect_skill_field(["id", "skill", "category"]) == "skill"
-
-    def test_finds_name_as_fallback(self):
-        assert _detect_skill_field(["id", "name", "description"]) == "name"
-
-    def test_returns_none_when_no_match(self):
-        assert _detect_skill_field(["col_a", "col_b"]) is None
-
-
 class TestMergePartial:
     def test_adds_new_skills(self):
         target = _empty_result()
@@ -183,7 +171,6 @@ class TestLexiconBuilderCache:
         builder = LexiconBuilder(output_path=output)
         with (
             patch.object(builder, "_fetch_esco", return_value=fresh),
-            patch.object(builder, "_fetch_huggingface", side_effect=Exception("skip")),
         ):
             result = builder.build(force_refresh=True)
 
@@ -197,7 +184,6 @@ class TestLexiconBuilderCache:
         builder = LexiconBuilder(output_path=output)
         with (
             patch.object(builder, "_fetch_esco", side_effect=Exception("network")),
-            patch.object(builder, "_fetch_huggingface", side_effect=Exception("skip")),
         ):
             result = builder.build(force_refresh=False)
 
@@ -210,7 +196,6 @@ class TestLexiconBuilderFallback:
         builder = LexiconBuilder(output_path=output)
         with (
             patch.object(builder, "_fetch_esco", side_effect=Exception("timeout")),
-            patch.object(builder, "_fetch_huggingface", side_effect=Exception("not installed")),
         ):
             result = builder.build(force_refresh=True)
 
@@ -218,18 +203,16 @@ class TestLexiconBuilderFallback:
         assert output.exists()
         assert all(isinstance(v, list) for v in result["skill_categories"].values())
 
-    def test_partial_failure_keeps_successful_source(self, tmp_path):
+    def test_esco_is_the_only_source(self, tmp_path):
         esco_data = {"skill_categories": {"ml": ["esco-skill"]}, "job_titles": ["data analyst"], "action_verbs_en": [], "action_verbs_fr": []}
         output = tmp_path / "lexicons_generated.json"
         builder = LexiconBuilder(output_path=output)
         with (
             patch.object(builder, "_fetch_esco", return_value=esco_data),
-            patch.object(builder, "_fetch_huggingface", side_effect=Exception("datasets not installed")),
         ):
             result = builder.build(force_refresh=True)
 
-        assert "esco" in result["sources"]
-        assert "huggingface" not in result["sources"]
+        assert result["sources"] == ["esco"]
         assert "esco-skill" in result["skill_categories"]["ml"]
 
     def test_output_file_written_even_on_all_failures(self, tmp_path):
@@ -237,7 +220,6 @@ class TestLexiconBuilderFallback:
         builder = LexiconBuilder(output_path=output)
         with (
             patch.object(builder, "_fetch_esco", side_effect=Exception("err")),
-            patch.object(builder, "_fetch_huggingface", side_effect=Exception("err")),
         ):
             builder.build(force_refresh=True)
 
@@ -337,80 +319,44 @@ class TestFetchEsco:
                 builder._fetch_esco()
 
 
-class TestFetchHuggingFace:
-    def test_extracts_skills_from_dataset(self, tmp_path):
-        mock_ds = MagicMock()
-        mock_ds.column_names = ["skill", "category"]
-        mock_ds.__iter__ = MagicMock(
-            return_value=iter([
-                {"skill": "pytorch"},
-                {"skill": "apache kafka"},
-                {"skill": "some obscure thing xyz"},
-            ])
-        )
+class TestEscoOnlyAndUnchangedFile:
+    def test_no_other_source_in_the_builder(self):
+        # jackboyla/all-job-skills (no licence, removed from Hugging Face) was dropped.
+        import src.services.lexicon_builder as module
+        source = open(module.__file__, encoding="utf-8").read()
+        assert "load_dataset" not in source and "jackboyla" not in source
+        assert not hasattr(LexiconBuilder, "_fetch_huggingface")
 
-        _builder = LexiconBuilder(output_path=tmp_path / "out.json")
-        with patch("src.services.lexicon_builder.LexiconBuilder._fetch_huggingface") as mock_hf:
-            mock_hf.return_value = {
-                "skill_categories": {"ml": ["pytorch"], "data": ["apache kafka"], "other": ["some obscure thing xyz"]},
-                "job_titles": [],
-                "action_verbs_en": [],
-                "action_verbs_fr": [],
-            }
+    def test_unchanged_lexicons_are_not_rewritten(self, tmp_path):
+        esco = {"skill_categories": {"ml": ["pytorch"]}, "job_titles": [], "action_verbs_en": [], "action_verbs_fr": []}
+        output = tmp_path / "lexicons_generated.json"
+        builder = LexiconBuilder(output_path=output)
+        with patch.object(builder, "_fetch_esco", return_value=esco):
+            first = builder.build(force_refresh=True)
+        before = output.read_bytes()
+        with patch.object(builder, "_fetch_esco", return_value=esco):
+            second = builder.build(force_refresh=True)
+        assert output.read_bytes() == before
+        assert second["generated_at"] == first["generated_at"]
 
-        # Test via integration with mocked load_dataset
-        with patch("builtins.__import__", side_effect=lambda name, *a, **kw: _mock_datasets_import(name, mock_ds)):
-            pass  # import mocking is complex — covered by the partial result test below
+    def test_changed_lexicons_are_rewritten(self, tmp_path):
+        output = tmp_path / "lexicons_generated.json"
+        builder = LexiconBuilder(output_path=output)
+        base = {"job_titles": [], "action_verbs_en": [], "action_verbs_fr": []}
+        with patch.object(builder, "_fetch_esco", return_value={**base, "skill_categories": {"ml": ["pytorch"]}}):
+            builder.build(force_refresh=True)
+        with patch.object(builder, "_fetch_esco", return_value={**base, "skill_categories": {"ml": ["jax"]}}):
+            builder.build(force_refresh=True)
+        assert "jax" in json.loads(output.read_text())["skill_categories"]["ml"]
 
-    def test_raises_when_datasets_not_installed(self, tmp_path):
-        builder = LexiconBuilder(output_path=tmp_path / "out.json")
-
-        original_import = __builtins__["__import__"] if isinstance(__builtins__, dict) else __import__
-
-        def mock_import(name, *args, **kwargs):
-            if name == "datasets":
-                raise ImportError("No module named 'datasets'")
-            return original_import(name, *args, **kwargs)
-
-        with patch("builtins.__import__", side_effect=mock_import):
-            with pytest.raises(RuntimeError, match="datasets package not installed"):
-                builder._fetch_huggingface()
-
-    def test_raises_when_skill_column_missing(self, tmp_path):
-        mock_dataset = MagicMock()
-        mock_dataset.column_names = ["col_a", "col_b", "col_c"]
-        mock_dataset.__iter__ = MagicMock(return_value=iter([]))
-        mock_datasets_module = MagicMock()
-        mock_datasets_module.load_dataset.return_value = mock_dataset
-
-        builder = LexiconBuilder(output_path=tmp_path / "out.json")
-        with patch.dict("sys.modules", {"datasets": mock_datasets_module}):
-            with pytest.raises(RuntimeError, match="Cannot find skill column"):
-                builder._fetch_huggingface()
-
-    def test_filters_long_skill_phrases(self, tmp_path):
-        mock_dataset = MagicMock()
-        mock_dataset.column_names = ["skill"]
-        mock_dataset.__iter__ = MagicMock(return_value=iter([
-            {"skill": "python"},
-            {"skill": "this is a very long skill phrase that should be filtered"},
-        ]))
-        mock_datasets_module = MagicMock()
-        mock_datasets_module.load_dataset.return_value = mock_dataset
-
-        builder = LexiconBuilder(output_path=tmp_path / "out.json")
-        with patch.dict("sys.modules", {"datasets": mock_datasets_module}):
-            result = builder._fetch_huggingface()
-
-        all_skills = [s for v in result["skill_categories"].values() for s in v]
-        assert "python" in all_skills
-        assert "this is a very long skill phrase that should be filtered" not in all_skills
-
-
-def _mock_datasets_import(name: str, mock_ds: MagicMock):
-    """Helper to inject a mock datasets module."""
-    if name == "datasets":
-        mod = MagicMock()
-        mod.load_dataset.return_value = mock_ds
-        return mod
-    raise ImportError(f"mocked: {name}")
+    def test_esco_outage_keeps_existing_lexicons(self, tmp_path):
+        output = tmp_path / "lexicons_generated.json"
+        builder = LexiconBuilder(output_path=output)
+        esco = {"skill_categories": {"ml": ["pytorch"]}, "job_titles": [], "action_verbs_en": [], "action_verbs_fr": []}
+        with patch.object(builder, "_fetch_esco", return_value=esco):
+            builder.build(force_refresh=True)
+        before = output.read_bytes()
+        with patch.object(builder, "_fetch_esco", side_effect=Exception("timeout")):
+            result = builder.build(force_refresh=True)
+        assert output.read_bytes() == before
+        assert result["sources"] == ["esco"]

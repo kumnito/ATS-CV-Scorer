@@ -22,5 +22,6 @@
     "textColor": "#D8F6FF",
     "edgeLabelBackground": "#05070D"
   },
-  "markdownAutoWrap": false
+  "markdownAutoWrap": false,
+  "themeCSS": ".edgeLabel rect{opacity:1 !important;fill:#05070D !important;}"
 }

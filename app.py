@@ -60,6 +60,7 @@ from src.ui.privacy_notice import (
     PRIVACY_DETAILS_MD,
     PRIVACY_SUMMARY_MD,
     UPLOAD_LOCKED_MD,
+    esco_notice_html,
 )
 from src.ui.cv_overview import (
     FAIR_SCORE,
@@ -1482,6 +1483,9 @@ with gr.Blocks(
                         )
                     slot_feedback_md = gr.Markdown(visible=False, elem_classes=["job-slot-feedback"])
                 job_slots.append((group, job_md, slot_analyze_btn, slot_feedback_md))
+
+    # Mention exigée par ESCO (lexiques), juste au-dessus du pied de page de Gradio.
+    gr.HTML(esco_notice_html(), elem_id="esco-notice")
 
     # ── Câblage des événements ────────────────────────────────────────────────
 

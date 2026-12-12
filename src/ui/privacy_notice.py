@@ -167,3 +167,22 @@ ADVICE_NOTICE_MD = (
 )
 
 UPLOAD_LOCKED_MD = "Cochez la case ci-dessus pour déposer votre CV."
+
+# Mention exigée par les conditions de réutilisation d'ESCO (FAQ d'ESCO,
+# décision 2011/833/UE) pour un service qui l'intègre : les lexiques de
+# compétences et de métiers en sont tirés (lexicon_builder, version adaptée).
+# Phrase anglaise exacte, puis sa traduction ; pied de page de l'application.
+ESCO_ATTRIBUTION_EN = "This service uses the ESCO classification of the European Commission."
+ESCO_ATTRIBUTION_FR = (
+    "Ce service utilise la classification ESCO de la Commission européenne (version adaptée)."
+)
+
+
+def esco_notice_html() -> str:
+    """Pied de page : chaque phrase reste d'un bloc et passe à la ligne entière."""
+    return (
+        '<p class="esco-notice">'
+        f'<span lang="en">{ESCO_ATTRIBUTION_EN}</span> '
+        f'<span lang="fr">{ESCO_ATTRIBUTION_FR}</span>'
+        "</p>"
+    )

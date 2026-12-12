@@ -38,10 +38,6 @@ scikit-learn==1.5.2
 # Experiment tracking — désactivé si MLFLOW_TRACKING_URI absent (mlflow-skinny = client seul, sans serveur)
 mlflow-skinny==3.13.0
 
-# Lexicon builder — HuggingFace dataset source (make update-lexicons)
-datasets==5.0.0
-pyarrow==24.0.0  # >=25 exige numpy>=2 (crash HF 2026-12-07)
-
 # OCR fallback (optionnel — voir make install-ocr)
 # Dépendances système : tesseract-ocr tesseract-ocr-fra poppler-utils
 pytesseract==0.3.13

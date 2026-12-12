@@ -121,3 +121,30 @@ def test_notice_states_equivalent_titles_and_jooble_first_title_only():
     assert "liste interne de métiers" in PRIVACY_DETAILS_MD
     assert "**le premier intitulé seulement**" in PRIVACY_DETAILS_MD
     assert "une heure en mémoire du serveur" in PRIVACY_DETAILS_MD
+
+
+# Mention exigée par ESCO (FAQ d'ESCO, décision 2011/833/UE) : phrase anglaise exacte.
+ESCO_REQUIRED = "This service uses the ESCO classification of the European Commission."
+
+
+def test_esco_attribution_is_the_exact_required_sentence():
+    from src.ui.privacy_notice import ESCO_ATTRIBUTION_EN, ESCO_ATTRIBUTION_FR, esco_notice_html
+
+    assert ESCO_ATTRIBUTION_EN == ESCO_REQUIRED
+    assert ESCO_ATTRIBUTION_FR == (
+        "Ce service utilise la classification ESCO de la Commission européenne (version adaptée)."
+    )
+    html = esco_notice_html()
+    assert f'<span lang="en">{ESCO_REQUIRED}</span>' in html
+    assert html.index(ESCO_REQUIRED) < html.index(ESCO_ATTRIBUTION_FR)
+
+
+def test_esco_attribution_is_in_the_page():
+    import json
+
+    import app
+
+    config = json.dumps(app.demo.config, ensure_ascii=False, default=str)
+    assert ESCO_REQUIRED in config
+    notice = [c for c in app.demo.config["components"] if c.get("props", {}).get("elem_id") == "esco-notice"]
+    assert len(notice) == 1 and notice[0]["props"].get("visible", True) is not False

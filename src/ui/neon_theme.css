@@ -59,6 +59,17 @@ gradio-app { overflow-x: clip; }
 footer, footer a, footer button { color: var(--neon-text-2) !important; font-size: 12px !important; }
 footer a:hover, footer button:hover { color: var(--neon-cyan) !important; }
 footer img { height: 12px !important; opacity: 0.7; }
+/* Mention ESCO (lexiques), au-dessus du pied de page : même gris, même taille ;
+   chaque phrase passe à la ligne d'un bloc (inline-block), centrée. */
+.esco-notice {
+    margin: 4px auto 0 !important;
+    text-align: center;
+    font-size: 12px !important;
+    line-height: 1.6 !important;
+    color: var(--neon-text-2) !important;
+    max-width: none !important;
+}
+.esco-notice span { display: inline-block; margin: 0 6px; color: var(--neon-text-2) !important; }
 
 /* Icônes au trait (src/ui/icons.py) : 14 px, alignées sur le texte */
 .ico { display: inline-block; width: 14px; height: 14px; vertical-align: -2px; flex: none; }

@@ -4,3 +4,6 @@ ruff==0.15.16
 fpdf2==2.8.7
 reportlab==4.5.1
 playwright==1.65.3
+# Corpus de test hf_* (make fixtures, tests/fixtures/download_test_cvs.py) : hors de l'application
+datasets==5.0.0
+pyarrow==24.0.0  # >=25 exige numpy>=2 (crash HF 2026-12-07)

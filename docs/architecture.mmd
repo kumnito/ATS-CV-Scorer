@@ -1,0 +1,18 @@
+%% Schéma d'architecture du README. Source de docs/images/architecture.svg : make diagram
+flowchart TD
+    A["CV (PDF)"] --> B["CVTransformer<br/>pdfplumber → OCR Tesseract<br/>(Vision Claude désactivée)"]
+    B --> C["NLPPipeline<br/>intitulé · localisation validée · compétences"]
+    C --> D["SectorDetector<br/>134 profils · 23 secteurs · MiniLM"]
+    D --> E["CriteriaBuilder + CVQualityScorer<br/>critères du métier · lisibilité · rédaction"]
+    E --> T1["Onglet<br/>« Analyse du CV »<br/>score pour ce métier"]
+
+    C --> P["Plan d'intitulés<br/>intitulé du CV + équivalents du registre<br/>4 au plus"]
+    D -.->|"profil le plus proche<br/>de l'intitulé"| P
+    P --> O["JobSearchOrchestrator<br/>Adzuna · France Travail<br/>Jooble (désactivée par défaut)<br/>cache 1 h · quota Adzuna"]
+    O --> S["SemanticScorer<br/>score = (35 × sémantique + 40 × mots-clés) / 75"]
+    S -.->|"moins de 10 correspondances fortes :<br/>équivalents envoyés"| O
+    S --> T2["Onglet<br/>« Offres d'emploi »<br/>badges forte / partielle / faible"]
+
+    T2 -->|"clic sur<br/>« Analyser cette offre »"| F["ClaudeFeedback · claude-sonnet-4-6<br/>CV pseudonymisé · sortie structurée"]
+    F --> V["Vérificateur déterministe<br/>une régénération au plus"]
+    V --> T2

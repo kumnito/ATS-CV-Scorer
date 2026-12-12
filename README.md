@@ -24,32 +24,16 @@ short_description: Score your CV, find matching jobs, get AI feedback
 |---|---|
 | Classement des offres (AUC, calibration / validation hors échantillon) | **0,826 → 0,961** / **0,810 → 0,920** |
 | Métiers reconnus | **134 profils** répartis en **23 secteurs** |
-| Tests automatisés | **964**, aucun ignoré (`make test`) |
+| Tests automatisés | **965**, aucun ignoré (`make test`) |
 | RGPD | consentement explicite, PDF supprimé dès sa lecture, coordonnées retirées avant tout envoi à Claude, aucune ressource tierce chargée par la page |
 
 ---
 
 ## Architecture
 
-```mermaid
-flowchart TD
-    A["CV (PDF)"] --> B["CVTransformer<br/>pdfplumber → OCR Tesseract<br/>(Vision Claude désactivée)"]
-    B --> C["NLPPipeline<br/>intitulé · localisation validée · compétences"]
-    C --> D["SectorDetector<br/>134 profils · 23 secteurs · MiniLM"]
-    D --> E["CriteriaBuilder + CVQualityScorer<br/>critères du métier · lisibilité · rédaction"]
-    E --> T1["Onglet<br/>« Analyse du CV »<br/>score pour ce métier"]
+![Schéma d'architecture : le CV (PDF) passe par l'extraction (pdfplumber puis OCR), l'analyse du texte, la détection du métier parmi 134 profils et le scoring des critères (onglet « Analyse du CV ») ; en parallèle, un plan d'intitulés part vers Adzuna, France Travail et Jooble, les offres sont classées par score (35 × sémantique + 40 × mots-clés) / 75, avec élargissement aux intitulés équivalents s'il y a moins de 10 correspondances fortes (onglet « Offres d'emploi ») ; à la demande, Claude rédige un conseil, contrôlé par un vérificateur déterministe](https://raw.githubusercontent.com/kumnito/ATS-CV-Scorer/main/docs/images/architecture.svg)
 
-    C --> P["Plan d'intitulés<br/>intitulé du CV + équivalents du registre<br/>4 au plus"]
-    D -.->|"profil le plus proche de l'intitulé"| P
-    P --> O["JobSearchOrchestrator<br/>Adzuna · France Travail · Jooble (désactivée par défaut)<br/>cache 1 h · quota Adzuna"]
-    O --> S["SemanticScorer<br/>score = (35 × sémantique + 40 × mots-clés) / 75"]
-    S -.->|"moins de 10 correspondances fortes :<br/>équivalents envoyés"| O
-    S --> T2["Onglet<br/>« Offres d'emploi »<br/>badges forte / partielle / faible"]
-
-    T2 -->|"clic « Analyser cette offre »"| F["ClaudeFeedback · claude-sonnet-4-6<br/>CV pseudonymisé · sortie structurée"]
-    F --> V["Vérificateur déterministe<br/>une régénération au plus"]
-    V --> T2
-```
+Source du schéma : [`docs/architecture.mmd`](docs/architecture.mmd) (Mermaid), image régénérée par `make diagram`.
 
 ---
 
@@ -351,13 +335,14 @@ make install        # dépendances runtime
 make install-dev    # + pytest, fpdf2, reportlab, playwright (tests, benchmark, captures)
 make run            # UI Gradio → http://localhost:7860
 make dev            # API FastAPI → http://localhost:8000/docs
-make test           # 964 tests, 0 ignoré
+make test           # 965 tests, 0 ignoré
 make lint           # ruff sur src/ et tests/
 make benchmark-sectoriel  # rapport CSV justesse détection × scoring par CV
 make update-lexicons      # régénère lexicons_generated.json (voir ci-dessous)
 make update-communes      # régénère la liste des communes (voir « Données et licences »)
 make fonts          # régénère assets/fonts/fonts.css depuis les .woff2 d'origine (assets/fonts/src/, non suivi)
 make fonts-check    # vérifie que fonts.css correspond aux fichiers d'origine (empreintes SHA-256)
+make diagram        # régénère docs/images/architecture.svg depuis docs/architecture.mmd (Node.js + Chromium de Playwright)
 ```
 
 OCR (niveau 2) requiert : `tesseract-ocr`, `tesseract-ocr-fra`, `poppler-utils`
@@ -392,6 +377,15 @@ OCR (niveau 2) requiert : `tesseract-ocr`, `tesseract-ocr-fra`, `poppler-utils`
 - **Provenance :** paquets npm Fontsource, version 5.3.1 : [`@fontsource/orbitron`](https://www.npmjs.com/package/@fontsource/orbitron/v/5.3.1) (graisses 500, 700, 900) et [`@fontsource/inter`](https://www.npmjs.com/package/@fontsource/inter/v/5.3.1) (400, 500, 600), sous-ensemble latin.
 - **Modifications :** aucune ; fichiers encodés tels quels en base64. Liste des fichiers, empreintes SHA-256 et procédure : [`assets/fonts/README.md`](assets/fonts/README.md).
 
+**Classification ESCO** (compétences et métiers, `lexicons_generated.json`, voir « Mise à jour des lexiques ESCO ») :
+
+- **Source :** API ESCO, Commission européenne ([esco.ec.europa.eu](https://esco.ec.europa.eu)).
+- **Conditions :** selon la [FAQ d'ESCO](https://esco.ec.europa.eu/en/about-esco/faq), en application de la décision de la Commission du 12 décembre 2011 relative à la réutilisation des documents de la Commission (2011/833/UE), la classification peut être téléchargée, utilisée, reproduite et réutilisée gratuitement, à toute fin, à deux conditions : publier la mention d'attribution, et signaler comme telle toute version modifiée ou adaptée.
+- **Mention d'attribution exigée :** « This service uses the ESCO classification of the European Commission. » (Ce service utilise la classification ESCO de la Commission européenne.)
+- **Modifications :** version adaptée. Les lexiques ne gardent qu'une sélection de compétences et de métiers d'ESCO, filtrée et fusionnée avec les lexiques du projet.
+
+**Jeu de données Hugging Face `jackboyla/all-job-skills`**, seconde source facultative de `LexiconBuilder` : **aucune licence indiquée**. Le jeu n'est plus accessible sur Hugging Face (page et API en erreur le 2026-12-12), et le fichier `lexicons_generated.json` suivi n'en contient rien (`"sources": ["esco"]`).
+
 **iframe-resizer** 4.3.1 (`assets/vendor/iframeResizer.contentWindow.min.js`), licence MIT : script de Gradio 4.44, servi par l'application au lieu de cdnjs.
 
 ## Mise à jour des lexiques ESCO
@@ -401,7 +395,7 @@ make update-lexicons
 ```
 
 Lance `python -m src.services.lexicon_builder --force`, donc `LexiconBuilder.build(force_refresh=True)` :
-1. Interroge l'API ESCO (Union européenne) pour les compétences et les métiers, puis le jeu de données Hugging Face `jackboyla/all-job-skills` ; une source indisponible est ignorée.
+1. Interroge l'API ESCO (Union européenne) pour les compétences et les métiers, puis le jeu de données Hugging Face `jackboyla/all-job-skills` (plus accessible aujourd'hui) ; une source indisponible est ignorée. Licences : « Données et licences ».
 2. Fusionne les résultats et régénère `lexicons_generated.json`, à la racine du dépôt (commit le fichier pour propager les mises à jour).
 3. Les embeddings des expressions de compétences (`lexicons_embeddings.npy`, non suivi) sont recalculés au démarrage par `init_lexicons()` s'ils manquent ou n'ont plus le bon nombre de lignes.
 4. Relancer l'app (`make run`) pour charger le nouveau fichier.

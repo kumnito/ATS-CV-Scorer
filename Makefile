@@ -1,4 +1,4 @@
-.PHONY: install install-dev run dev test lint format clean update-lexicons update-communes fonts fonts-check install-ocr benchmark benchmark-sectoriel fixtures
+.PHONY: install install-dev run dev test lint format clean update-lexicons update-communes fonts fonts-check diagram install-ocr benchmark benchmark-sectoriel fixtures
 
 VENV := .venv
 PYTHON := $(VENV)/bin/python
@@ -41,6 +41,10 @@ fonts: install
 
 fonts-check: install
 	$(PYTHON) scripts/embed_fonts.py --check
+
+# Schéma du README : docs/architecture.mmd -> docs/images/architecture.svg (Node.js, Chromium de Playwright)
+diagram: install-dev
+	$(PYTHON) scripts/build_diagram.py
 
 install-ocr: install
 	sudo apt-get install -y tesseract-ocr tesseract-ocr-fra poppler-utils

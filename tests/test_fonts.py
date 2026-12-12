@@ -18,10 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 _FACE_RE = re.compile(r"@font-face \{(.*?)\}", re.S)
 
-# Screenshots of the README, tracked on GitHub only: the Space refuses binary
+# Images of the README (screenshot, architecture diagram), tracked on GitHub only: the Space refuses binary
 # files (and LFS, storage quota), so deployments (hf-deploy) never include them,
 # and the README links them by their raw.githubusercontent.com URL.
-README_IMAGES = ("docs/images/accueil_grille_neon.png",)
+README_IMAGES = ("docs/images/accueil_grille_neon.png", "docs/images/architecture.svg")
 
 
 def _faces() -> list[dict[str, str]]:
@@ -116,10 +116,26 @@ def test_no_binary_file_and_no_lfs_pointer_is_tracked():
 
 
 def test_readme_images_are_small_and_linked_by_absolute_url():
-    # Absolute URL: the same README is shown by the Space, which does not hold the file.
+    # Absolute URL: the same README is shown by the Space, which does not hold docs/images/.
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     for name in README_IMAGES:
         path = ROOT / name
-        assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
         assert path.stat().st_size < 200_000, name
         assert f"https://raw.githubusercontent.com/kumnito/ATS-CV-Scorer/main/{name}" in readme
+        if name.endswith(".png"):
+            assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_architecture_diagram_is_pure_svg_text_and_replaces_mermaid():
+    # Shown as <img> on GitHub and huggingface.co: labels must be SVG <text>
+    # (no foreignObject), size fixed, no external resource; huggingface.co
+    # shows a ```mermaid block as raw code, so the README links the image.
+    svg = (ROOT / "docs" / "images" / "architecture.svg").read_text(encoding="utf-8")
+    assert "<foreignObject" not in svg and "<text" in svg
+    assert re.search(r'<svg[^>]* width="\d+" height="\d+"', svg)
+    assert set(re.findall(r'https?://[^"\')\s]+', svg)) <= {
+        "http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink"
+    }
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "```mermaid" not in readme and "docs/architecture.mmd" in readme
+    assert (ROOT / "docs" / "architecture.mmd").read_text(encoding="utf-8").lstrip().startswith("%%")

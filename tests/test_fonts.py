@@ -18,6 +18,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 _FACE_RE = re.compile(r"@font-face \{(.*?)\}", re.S)
 
+# Screenshots of the README, tracked on GitHub only: the Space refuses binary
+# files (and LFS, storage quota), so deployments (hf-deploy) never include them,
+# and the README links them by their raw.githubusercontent.com URL.
+README_IMAGES = ("docs/images/accueil_grille_neon.png",)
+
 
 def _faces() -> list[dict[str, str]]:
     faces = []
@@ -92,12 +97,13 @@ def _is_binary(data: bytes) -> bool:
 
 
 def test_no_binary_file_and_no_lfs_pointer_is_tracked():
-    # Only exceptions: the test PDFs whitelisted in .gitignore (accepted by the Space).
+    # Only exceptions: the test PDFs whitelisted in .gitignore (accepted by the
+    # Space), and the README screenshots (GitHub only, never pushed to the Space).
     allowed = {
         ROOT / line[1:].strip()
         for line in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
         if line.startswith("!tests/fixtures/") and line.strip().endswith(".pdf")
-    }
+    } | {ROOT / name for name in README_IMAGES}
     offenders = []
     for path in _tracked_files():
         if not path.is_file():  # deleted in the working tree, not yet committed
@@ -107,3 +113,13 @@ def test_no_binary_file_and_no_lfs_pointer_is_tracked():
             offenders.append(path.relative_to(ROOT).as_posix())
     assert offenders == []
     assert not (ROOT / ".gitattributes").exists() or "filter=lfs" not in (ROOT / ".gitattributes").read_text()
+
+
+def test_readme_images_are_small_and_linked_by_absolute_url():
+    # Absolute URL: the same README is shown by the Space, which does not hold the file.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for name in README_IMAGES:
+        path = ROOT / name
+        assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+        assert path.stat().st_size < 200_000, name
+        assert f"https://raw.githubusercontent.com/kumnito/ATS-CV-Scorer/main/{name}" in readme

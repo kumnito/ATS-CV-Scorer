@@ -38,6 +38,12 @@ scikit-learn==1.5.2
 # Experiment tracking — désactivé si MLFLOW_TRACKING_URI absent (mlflow-skinny = client seul, sans serveur)
 mlflow-skinny==3.13.0
 
+# Le Space (SDK Gradio de Hugging Face) installe datasets de lui-même, que l'application
+# n'utilise pas : épinglés pour que pyarrow reste compatible avec numpy<2 (RUNTIME_ERROR
+# 2026-12-07 et 2026-12-12 : « pyarrow requires NumPy 2.0 or newer »). Ne pas retirer.
+datasets==5.0.0
+pyarrow==24.0.0
+
 # OCR fallback (optionnel — voir make install-ocr)
 # Dépendances système : tesseract-ocr tesseract-ocr-fra poppler-utils
 pytesseract==0.3.13
